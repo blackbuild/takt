@@ -69,6 +69,19 @@ final class Git {
         return output.isEmpty() ? List.of() : output.lines().toList();
     }
 
+    static List<String> mergeBases(Project project, String revision, String head) {
+        ExecOutput output = tryGit(project, "merge-base", "--all", revision, head);
+        int exitCode = output.getResult().get().getExitValue();
+        String standardOutput = output.getStandardOutput().getAsText().get().trim();
+        if (exitCode == 1 && standardOutput.isEmpty()) {
+            return List.of();
+        }
+        if (exitCode != 0) {
+            throw new GradleException("Git merge-base failed while resolving a lifecycle fork.");
+        }
+        return standardOutput.isEmpty() ? List.of() : standardOutput.lines().toList();
+    }
+
     static List<Ref> refs(Project project, String... patterns) {
         var arguments = new ArrayList<>(List.of("for-each-ref",
             "--format=%(refname)%09%(symref)%09%(objecttype)%09%(objectname)"));

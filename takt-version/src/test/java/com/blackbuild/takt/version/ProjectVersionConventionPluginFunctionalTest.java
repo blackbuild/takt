@@ -70,6 +70,29 @@ class ProjectVersionConventionPluginFunctionalTest {
     private Map<String, String> ciEnvironment = Map.of();
 
     @Test
+    void versionsADetachedGitHubPullRequestSourceFromItsForkDespiteANewerTargetCore() throws Exception {
+        initialize("main", """
+            def expected = providers.gradleProperty('expectedCiVersion').get()
+            assert version.toString() == expected
+            assert project(':child').version.toString() == expected
+            """);
+        annotate("v1.2.3");
+        git("switch", "-c", "feature/fix");
+        git("commit", "--allow-empty", "-m", "Build the feature");
+        String source = head();
+        git("switch", "main");
+        git("commit", "--allow-empty", "-m", "Advance primary after the fork");
+        annotate("v1.3.0");
+        git("update-ref", "refs/remotes/upstream/main", head());
+        git("switch", "--detach", source);
+        git("branch", "-D", "main", "feature/fix");
+        ciEnvironment = githubPullRequestSource("42", "main", "feature/fix", source);
+
+        String expected = "1.3.0-dev.pr.42+" + source;
+        assertVersion(expected, "-PexpectedCiVersion=" + expected);
+    }
+
+    @Test
     void versionsADetachedGitHubPullRequestFromItsTestedPrimaryParent() throws Exception {
         initialize("main", """
             def expected = providers.gradleProperty('expectedCiVersion').get()
@@ -2504,6 +2527,13 @@ class ProjectVersionConventionPluginFunctionalTest {
         return Map.of("GITHUB_ACTIONS", "true", "GITHUB_EVENT_NAME", "pull_request",
             "GITHUB_REF", "refs/pull/" + id + "/merge", "GITHUB_SHA", sha,
             "GITHUB_BASE_REF", target, "GITHUB_HEAD_REF", source);
+    }
+
+    private Map<String, String> githubPullRequestSource(String id, String target, String branch, String source) {
+        // The Actions event reports a full merge SHA whose object was not checked out or fetched here.
+        var environment = new HashMap<>(githubPullRequest(id, target, branch, "a".repeat(40)));
+        environment.put("TAKT_GITHUB_PR_HEAD_SHA", source);
+        return environment;
     }
 
     private GradleRunner cachedVersionRunner(String task, String... properties) {
