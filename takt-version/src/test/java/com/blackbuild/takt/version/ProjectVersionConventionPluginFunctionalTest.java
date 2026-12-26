@@ -199,9 +199,39 @@ class ProjectVersionConventionPluginFunctionalTest {
         git("update-ref", "refs/remotes/mirror/main", advanced);
         assertVersionFailure("GitHub build context", "conflicting ref tips for branch 'main'");
         git("update-ref", "refs/remotes/upstream/main", advanced);
-        assertVersionFailure("GitHub build context", "conflicting ref tips for branch 'main'");
-        git("branch", "-D", "main");
         assertVersion("0.1.0-dev.1+" + built);
+    }
+
+    @Test
+    void buildsTheEventCommitWhenGitHubTrackingHasAdvanced() throws Exception {
+        initialize("main");
+        String built = head();
+        git("switch", "-c", "later");
+        git("commit", "--allow-empty", "-m", "Start a later candidate");
+        annotate("stage/2.0.0/candidate");
+        annotate("v2.0.0-rc.0");
+        git("update-ref", "refs/remotes/upstream/main", head());
+        git("switch", "main");
+        ciEnvironment = githubPush("main", built);
+
+        assertVersion("0.1.0-dev.1+" + built);
+        git("switch", "--detach");
+        assertVersion("0.1.0-dev.1+" + built);
+    }
+
+    @Test
+    void rejectsDivergentLocalEvidenceEvenWhenTrackingContainsTheGitHubEventCommit() throws Exception {
+        initialize("main");
+        String built = head();
+        git("switch", "-c", "tracking");
+        git("commit", "--allow-empty", "-m", "Advance tracking");
+        git("update-ref", "refs/remotes/upstream/main", head());
+        git("switch", "main");
+        git("commit", "--allow-empty", "-m", "Diverge locally");
+        git("switch", "--detach", built);
+        ciEnvironment = githubPush("main", built);
+
+        assertVersionFailure("local branch 'main'", "first-parent history of the tracking ref");
     }
 
     @Test
@@ -214,7 +244,10 @@ class ProjectVersionConventionPluginFunctionalTest {
         git("merge", "--no-ff", "side", "-m", "Merge side history into main");
         git("update-ref", "refs/remotes/upstream/main", head());
         git("switch", "--detach", built);
+        git("branch", "-f", "main", built);
         ciEnvironment = githubPush("main", built);
+        assertVersionFailure("first-parent history", "tracking ref for branch 'main'");
+        git("switch", "main");
         assertVersionFailure("first-parent history", "tracking ref for branch 'main'");
     }
 

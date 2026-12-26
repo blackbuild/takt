@@ -204,11 +204,14 @@ match `GITHUB_REF_NAME`, any named checkout and any supplied `referenceBranch`. 
 the full actual HEAD SHA. Tag pushes, pull requests and other events fail validation in this reader.
 
 A detached checkout needs a direct local tracking ref `refs/remotes/<remote>/<branch>` whose first-parent
-history contains HEAD. Feature inheritance can use direct primary and maintenance refs under
-`refs/heads/` or `refs/remotes/`. A local ref and matching tracking refs must agree on their tip.
-Matching refs from several remotes are valid when they point to the same commit. Symbolic aliases
-provide no evidence. Takt reads refs already present in the checkout. The adapter supplies the required
-refs, complete history and lifecycle tags.
+history contains HEAD. When the event branch has matching tracking refs, they must agree on one tip.
+That tip may have advanced since the event. Both HEAD and any direct local ref for the event branch
+must be on the tracking ref's first-parent path. The lifecycle version is calculated at HEAD.
+
+Feature inheritance can use direct primary and maintenance refs under `refs/heads/` or
+`refs/remotes/`. For those lifecycle lines, local and matching tracking refs must agree on their tip.
+Symbolic aliases provide no evidence. Takt reads refs already present in the checkout. The adapter
+supplies the required refs, complete history and lifecycle tags.
 
 ### Dirty checkouts
 

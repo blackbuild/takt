@@ -67,7 +67,7 @@ final class CiBuildContext {
 
         boolean needsFork = !exactTag && !isLine(branch, primary);
         var refs = new HashMap<String, Git.Ref>();
-        boolean hasTracking = false;
+        Git.Ref localEventBranch = null;
         for (Git.Ref candidate : Git.refs(project, HEADS, REMOTES)) {
             String name = candidate.name();
             boolean local = name.startsWith(HEADS);
@@ -82,27 +82,32 @@ final class CiBuildContext {
             if (!candidate.pointsToCommit()) {
                 throw invalid("ref '" + name + "' must point directly to a commit.");
             }
+            if (name.equals(ref)) {
+                localEventBranch = candidate;
+                continue;
+            }
             Git.Ref previous = refs.putIfAbsent(line, candidate);
             if (previous != null && !previous.tip().equals(candidate.tip())) {
                 throw invalid("conflicting ref tips for branch '" + line + "'.");
             }
-            if (!local && line.equals(branch)) {
-                hasTracking = true;
-            }
         }
 
-        if (physical == null) {
-            if (!hasTracking) {
+        if (physical != null && (localEventBranch == null || !localEventBranch.tip().equals(head))) {
+            throw invalid("checked-out branch must be a direct local branch at HEAD.");
+        }
+        Git.Ref tracking = refs.get(branch);
+        if (tracking == null) {
+            if (physical == null) {
                 throw invalid("no direct remote-tracking ref for branch '" + branch + "'.");
             }
-            Git.Ref line = refs.get(branch);
-            if (!gitLines(project, "rev-list", "--first-parent", line.tip()).contains(head)) {
+            refs.put(branch, localEventBranch);
+        } else if (!tracking.tip().equals(head) || (localEventBranch != null && !localEventBranch.tip().equals(head))) {
+            var trackingPath = gitLines(project, "rev-list", "--first-parent", tracking.tip());
+            if (!trackingPath.contains(head)) {
                 throw invalid("HEAD is not on the first-parent history of the tracking ref for branch '" + branch + "'.");
             }
-        } else {
-            Git.Ref checkedOut = refs.get(branch);
-            if (checkedOut == null || !checkedOut.name().equals(ref) || !checkedOut.tip().equals(head)) {
-                throw invalid("checked-out branch must be a direct local branch at HEAD.");
+            if (localEventBranch != null && !trackingPath.contains(localEventBranch.tip())) {
+                throw invalid("local branch '" + branch + "' is not on the first-parent history of the tracking ref.");
             }
         }
         if (needsFork && !refs.containsKey(primary)) {
