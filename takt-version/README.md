@@ -23,9 +23,10 @@ Run `./gradlew --quiet printVersion` to see the calculated version. The plugin r
 then assigns the same version to the root and every subproject during application. Replace any existing version
 assignment when adopting the plugin.
 
-On GitHub Actions, Takt uses local tracking refs to validate detached branch pushes and synthetic pull
-request merges targeting a primary or maintenance branch. Pull request merges have development versions
-and cannot select a release version. Set `takt.version.ci=off` to select Git-only calculation.
+On GitHub Actions, Takt uses local tracking refs to validate detached branch pushes and pull requests
+targeting a primary or maintenance branch. Deliberate source checkouts require
+`TAKT_GITHUB_PR_HEAD_SHA`. Pull request builds use development versions and cannot select a release
+version. Set `takt.version.ci=off` to select Git-only calculation.
 
 The [Git version lifecycle](../docs/version-plugin-lifecycle.md) explains the required Git state, branch and tag
 rules, `canRelease` local preflight, and the `versionPolicy` extension. 
