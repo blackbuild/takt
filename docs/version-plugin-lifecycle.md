@@ -225,8 +225,10 @@ the first-parent history of that tip. The lifecycle core comes from the tested p
 tracking ref has advanced.
 
 The root and subprojects use `<core>-dev.pr.<id>+<full HEAD SHA>`, including on a named checkout or at
-a valid release tag. A dirty checkout adds `.uncommitted` before `+`. Protected tag validation still
-applies. Both `canRelease` and `versionPolicy.buildFinal` reject pull request builds before selecting a
+a valid release tag. A dirty checkout adds `.uncommitted` before `+`. Tag validation is the same on named
+and detached checkouts. A maintenance target applies its release-line rules to tags on the merge. A
+primary target validates tag transitions without assuming those tags belong to a particular line.
+Both `canRelease` and `versionPolicy.buildFinal` reject pull request builds before selecting a
 release version. Tag pushes, source-head PR checkouts, feature-branch PR targets and other GitHub event
 types are unsupported.
 

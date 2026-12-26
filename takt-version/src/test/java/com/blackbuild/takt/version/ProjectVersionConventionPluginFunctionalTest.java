@@ -287,11 +287,18 @@ class ProjectVersionConventionPluginFunctionalTest {
 
         var pullRequest = githubPullRequest("42", "main", "feature/fix", built);
         ciEnvironment = pullRequest;
-        assertVersion("1.3.0-dev.pr.42+" + built);
+        String clean = "1.3.0-dev.pr.42+" + built;
+        String dirty = "1.3.0-dev.pr.42.uncommitted+" + built;
+        assertVersion(clean);
+        git("switch", "--detach");
+        assertVersion(clean);
+        git("switch", "release/1.2.x");
         assertPreflightFailure("Pull request builds are development-only");
         assertFinalBuildFailure("Pull request builds are development-only", finalInputs(built, "release/1.2.x", "1.2.4"));
         Files.writeString(projectDirectory.resolve("notes.txt"), "untracked change");
-        assertVersion("1.3.0-dev.pr.42.uncommitted+" + built);
+        assertVersion(dirty);
+        git("switch", "--detach");
+        assertVersion(dirty);
 
         git("tag", "stage/1.2.4/candidate");
         assertVersionFailure("stage/1.2.4/candidate", "annotated");
@@ -300,13 +307,42 @@ class ProjectVersionConventionPluginFunctionalTest {
         assertVersionFailure("v1.2.2", "moves the active core backward");
         git("tag", "-d", "v1.2.2");
         annotate("v2.0.0");
+        assertVersion(dirty);
+        git("switch", "release/1.2.x");
+        assertVersion(dirty);
         ciEnvironment = githubPush("release/1.2.x", built);
         assertVersionFailure("v2.0.0", "does not match release line 'release/1.2.x'");
         ciEnvironment = pullRequest;
-        assertVersionFailure("v2.0.0", "does not match release line 'release/1.2.x'");
         git("tag", "-d", "v2.0.0");
         annotate("stage/1.2.5/bump");
-        assertVersion("1.3.0-dev.pr.42.uncommitted+" + built);
+        assertVersion(dirty);
+        git("switch", "--detach");
+        assertVersion(dirty);
+    }
+
+    @Test
+    void validatesTagsAgainstTheLogicalMaintenanceTargetRegardlessOfCheckoutName() throws Exception {
+        initialize("main");
+        annotate("v1.2.3");
+        git("branch", "release/1.2.x");
+        git("update-ref", "refs/remotes/upstream/release/1.2.x", head());
+        git("switch", "-c", "feature/fix");
+        git("commit", "--allow-empty", "-m", "Build the feature");
+        git("switch", "main");
+        git("merge", "--no-ff", "feature/fix", "-m", "Create the pull request merge");
+        String built = head();
+        ciEnvironment = githubPullRequest("42", "release/1.2.x", "feature/fix", built);
+
+        annotate("v2.0.0");
+        assertVersionFailure("v2.0.0", "does not match release line 'release/1.2.x'");
+        git("switch", "--detach");
+        assertVersionFailure("v2.0.0", "does not match release line 'release/1.2.x'");
+        git("tag", "-d", "v2.0.0");
+        annotate("v1.2.4");
+        String expected = "1.2.4-dev.pr.42+" + built;
+        assertVersion(expected);
+        git("switch", "main");
+        assertVersion(expected);
     }
 
     private void assertCachedPullRequestReleaseFailure(GradleRunner runner, String cacheMessage) throws IOException {
