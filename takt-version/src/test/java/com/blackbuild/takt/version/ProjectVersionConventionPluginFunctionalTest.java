@@ -263,7 +263,11 @@ class ProjectVersionConventionPluginFunctionalTest {
         ciEnvironment = githubPush("feature/fork", built);
         assertVersionFailure("GitHub build context", "no direct lifecycle ref for primary branch 'main'");
 
-        git("update-ref", "refs/remotes/upstream/main", "HEAD^");
+        String advancedPrimary = git("commit-tree", "HEAD^{tree}", "-p", "HEAD^", "-m", "Advance primary").trim();
+        git("update-ref", "refs/remotes/upstream/main", advancedPrimary);
+        git("branch", "main", "HEAD^");
+        assertVersionFailure("GitHub build context", "conflicting ref tips for branch 'main'");
+        git("branch", "-D", "main");
         assertVersionFailure("feature/fork", "multiple equally near validated main or release line fork points");
     }
 
