@@ -133,6 +133,11 @@ class ProjectVersionConventionPluginFunctionalTest {
         assertCachedOutput(runner, "Configuration cache entry stored.", expected);
         assertCachedOutput(runner, "Reusing configuration cache.", expected);
 
+        String advance = git("commit-tree", "HEAD^{tree}", "-p", fork, "-m", "Advance the target").trim();
+        git("update-ref", "refs/remotes/upstream/main", advance);
+        assertCachedOutput(runner, "Configuration cache entry stored.", expected);
+        assertCachedOutput(runner, "Reusing configuration cache.", expected);
+
         var validEnvironment = runner.getEnvironment();
         var changed = new HashMap<>(validEnvironment);
         changed.put(PR_HEAD_ENV, fork);
@@ -140,12 +145,8 @@ class ProjectVersionConventionPluginFunctionalTest {
         changed.remove(PR_HEAD_ENV);
         assertCacheRejected(runner.withEnvironment(changed), "GITHUB_SHA must match the full checkout HEAD SHA");
 
-        String advance = git("commit-tree", "HEAD^{tree}", "-p", fork, "-m", "Advance the target").trim();
-        git("update-ref", "refs/remotes/upstream/main", advance);
-        assertCachedOutput(runner.withEnvironment(validEnvironment), "Configuration cache entry stored.", expected);
-        assertCachedOutput(runner, "Reusing configuration cache.", expected);
         git("update-ref", "refs/remotes/mirror/main", fork);
-        assertCacheRejected(runner, "conflicting ref tips for branch 'main'");
+        assertCacheRejected(runner.withEnvironment(validEnvironment), "conflicting ref tips for branch 'main'");
     }
 
     @Test
@@ -156,6 +157,7 @@ class ProjectVersionConventionPluginFunctionalTest {
         git("commit", "--allow-empty", "-m", "Build the feature");
         String source = head();
         var environment = githubPullRequestSource("42", "main", "feature/fix", source);
+        String eventMergeSha = environment.get("GITHUB_SHA");
         ciEnvironment = environment;
         environment.put(PR_HEAD_ENV, "");
         assertVersionFailure("GitHub build context", PR_HEAD_ENV + " must match the full checkout HEAD SHA");
@@ -169,7 +171,7 @@ class ProjectVersionConventionPluginFunctionalTest {
         environment.put("GITHUB_SHA", source);
         assertVersionFailure("GitHub build context", PR_HEAD_ENV + " must differ");
 
-        environment.put("GITHUB_SHA", "a".repeat(40));
+        environment.put("GITHUB_SHA", eventMergeSha);
         environment.remove("GITHUB_HEAD_REF");
         assertVersionFailure("GitHub build context", "GITHUB_HEAD_REF must name a literal branch");
         environment.put("GITHUB_HEAD_REF", "feature/fix");
@@ -2664,16 +2666,16 @@ class ProjectVersionConventionPluginFunctionalTest {
             "GITHUB_REF", "refs/heads/" + branch, "GITHUB_REF_NAME", branch, "GITHUB_SHA", sha);
     }
 
-    private Map<String, String> githubPullRequest(String id, String target, String source, String sha) {
+    private Map<String, String> githubPullRequest(String id, String target, String sourceBranch, String eventMergeSha) {
         return Map.of("GITHUB_ACTIONS", "true", "GITHUB_EVENT_NAME", "pull_request",
-            "GITHUB_REF", "refs/pull/" + id + "/merge", "GITHUB_SHA", sha,
-            "GITHUB_BASE_REF", target, "GITHUB_HEAD_REF", source);
+            "GITHUB_REF", "refs/pull/" + id + "/merge", "GITHUB_SHA", eventMergeSha,
+            "GITHUB_BASE_REF", target, "GITHUB_HEAD_REF", sourceBranch);
     }
 
-    private Map<String, String> githubPullRequestSource(String id, String target, String branch, String source) {
+    private Map<String, String> githubPullRequestSource(String id, String target, String sourceBranch, String sourceSha) {
         // The Actions event reports a full merge SHA whose object was not checked out or fetched here.
-        var environment = new HashMap<>(githubPullRequest(id, target, branch, "a".repeat(40)));
-        environment.put(PR_HEAD_ENV, source);
+        var environment = new HashMap<>(githubPullRequest(id, target, sourceBranch, "a".repeat(40)));
+        environment.put(PR_HEAD_ENV, sourceSha);
         return environment;
     }
 

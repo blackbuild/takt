@@ -79,7 +79,7 @@ final class Git {
         if (exitCode != 0) {
             throw new GradleException("Git merge-base failed while resolving a lifecycle fork.");
         }
-        return standardOutput.isEmpty() ? List.of() : standardOutput.lines().toList();
+        return standardOutput.lines().toList();
     }
 
     static List<Ref> refs(Project project, String... patterns) {
