@@ -214,6 +214,31 @@ class ProjectVersionConventionPluginFunctionalTest {
     }
 
     @Test
+    void allowsAnOlderLocalEventTipForPushesButRequiresMatchingPullRequestTargetTips() throws Exception {
+        initialize("main");
+        git("switch", "-c", "feature/fix");
+        git("commit", "--allow-empty", "-m", "Build the feature");
+        git("switch", "main");
+        git("merge", "--no-ff", "feature/fix", "-m", "Create the pull request merge");
+        String built = head();
+        String advanced = git("commit-tree", "HEAD^{tree}", "-p", built,
+            "-m", "Advance the tracking branch").trim();
+        git("update-ref", "refs/remotes/upstream/main", advanced);
+
+        ciEnvironment = githubPush("main", built);
+        assertVersion("0.1.0-dev.2+" + built);
+
+        ciEnvironment = githubPullRequest("42", "main", "feature/fix", built);
+        assertVersionFailure("GitHub build context", "conflicting ref tips for branch 'main'");
+        git("switch", "--detach");
+        assertVersionFailure("GitHub build context", "conflicting ref tips for branch 'main'");
+
+        git("update-ref", "refs/remotes/upstream/main", built);
+        git("switch", "main");
+        assertVersion("0.1.0-dev.pr.42+" + built);
+    }
+
+    @Test
     void fencesBothReleaseQueriesOnAnOtherwiseReleaseReadyNamedCheckout() throws Exception {
         initialize("main", "versionPolicy.requireMainRc.set(false)\n" + FINAL_BUILD_ADAPTER);
         annotate("v1.2.3");
