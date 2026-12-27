@@ -187,19 +187,20 @@ Use root `AGENTS.md`, `CONTEXT.md`, and `docs/agents/` as the local overlay. Thi
 
 ### Internal subagent declarations
 
-The Hive may admit internal subagents for bounded research or independent review only. Before a subagent starts,
-the Hive records a declaration naming the subagent, its bounded scope, its capacity allocation, its report format,
-its stop condition, and the ban on mutation. The declaration also includes the details for the applicable kind of work.
+Internal subagents may do bounded research or independent review. Before a slot starts, record its reviewer or
+researcher, bounded scope, capacity, report format, stop condition, and the ban on mutation.
 
-- **Research** declares one bounded question, authoritative evidence sources, the named decision owner, and how to
-  report the evidence and its limits. Substantive repository work requiring its own user-visible assignment goes
-  through normal Hive admission.
-- **Independent review** declares the exact head and comparison base commits and names the review axes. Apply the
-  selected review skill's independence and reporting rules.
+- **Research:** the Hive admits the slot and records one bounded question, authoritative evidence sources, the named
+  decision owner, and the expected evidence and limits. Substantive repository work goes through normal Hive admission.
+- **Independent review:** the assigned worker records the exact head and comparison base, then starts independent
+  Standards, Spec, and Simplicity slots as part of the assignment. Apply each skill's independence and reporting
+  rules. Start as soon as the comparison is ready. A separate Hive declaration, approval, or acknowledgement is
+  unnecessary. Include the declarations, receipts, and finding disposition in the Hive handoff.
 
 Internal subagents may only read the declared evidence and return their report. They may not create or dispatch
 user-visible work, delegate recursively, or expand scope, authority, decision rights, capacity, or stop conditions.
-Record the subagent's start, report, and stop in the callback or evidence record.
+Record the subagent's start, report, and stop in the callback or evidence record. The Hive's separate review or
+delivery decision follows the assignment's existing requirements.
 
 ## Baseline reflection
 
