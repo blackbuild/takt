@@ -119,6 +119,41 @@ class ProjectVersionConventionPluginFunctionalTest {
     }
 
     @Test
+    void distinguishesASameNamedForkSourceFromItsPullRequestTarget() throws Exception {
+        initialize("main");
+        annotate("v1.2.3");
+        String fork = head();
+        String target = git("commit-tree", "HEAD^{tree}", "-p", fork, "-m", "Advance the target").trim();
+        git("update-ref", "refs/remotes/upstream/main", target);
+        git("commit", "--allow-empty", "-m", "Build the fork contribution on its own main");
+        String source = head();
+        ciEnvironment = githubPullRequestSource("42", "main", "main", source);
+        String expected = "1.3.0-dev.pr.42+" + source;
+        var runner = cachedVersionRunner("printVersion");
+        assertCachedOutput(runner, "Configuration cache entry stored.", expected);
+        assertCachedOutput(runner, "Reusing configuration cache.", expected);
+
+        git("switch", "--detach");
+        assertCachedOutput(runner, "Configuration cache entry stored.", expected);
+        assertCachedOutput(runner, "Reusing configuration cache.", expected);
+
+        var validEnvironment = runner.getEnvironment();
+        var changed = new HashMap<>(validEnvironment);
+        changed.put("GITHUB_HEAD_REF", "feature/fix");
+        String diagnostic = "local branch 'main' is not on the first-parent history of the tracking ref";
+        assertCacheRejected(runner.withEnvironment(changed), diagnostic);
+        changed.put("GITHUB_HEAD_REF", "main");
+        changed.put(PR_HEAD_ENV, fork);
+        assertCacheRejected(runner.withEnvironment(changed), PR_HEAD_ENV + " must match the full checkout HEAD SHA");
+        changed.remove(PR_HEAD_ENV);
+        assertCacheRejected(runner.withEnvironment(changed), "GITHUB_SHA must match the full checkout HEAD SHA");
+
+        String divergent = git("commit-tree", "HEAD^{tree}", "-p", fork, "-m", "Divergent local target").trim();
+        git("branch", "-f", "main", divergent);
+        assertCacheRejected(runner.withEnvironment(validEnvironment), diagnostic);
+    }
+
+    @Test
     void invalidatesThePullRequestSourceCacheForSourceEvidenceAndTheTargetTip() throws Exception {
         initialize("main");
         String fork = head();
@@ -388,12 +423,12 @@ class ProjectVersionConventionPluginFunctionalTest {
         ciEnvironment = githubPullRequest("42", "main", "feature/fix", built);
         String expected = "1.3.0-dev.pr.42+" + built;
         var runner = cachedVersionRunner("printVersion");
-        git("update-ref", "refs/remotes/upstream/main", testedTarget);
-        assertCachedOutput(runner, "Configuration cache entry stored.", expected);
-
         String advanced = git("commit-tree", "HEAD^{tree}", "-p", testedTarget,
             "-m", "Advance the tracking branch independently").trim();
         git("tag", "-a", "v2.0.0", "-m", "Release on the advanced target", advanced);
+        git("update-ref", "refs/remotes/upstream/main", testedTarget);
+        assertCachedOutput(runner, "Configuration cache entry stored.", expected);
+
         git("update-ref", "refs/remotes/upstream/main", advanced);
         assertCachedOutput(runner, "Configuration cache entry stored.", expected);
         assertCachedOutput(runner, "Reusing configuration cache.", expected);

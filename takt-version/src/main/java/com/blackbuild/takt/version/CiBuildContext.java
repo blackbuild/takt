@@ -59,6 +59,7 @@ final class CiBuildContext {
         String ref = environment(providers, "GITHUB_REF");
         String branch;
         String requestId = null;
+        String sourceBranch = null;
         if (pullRequest) {
             var mergeRef = PULL_REQUEST_MERGE_REF.matcher(ref == null ? "" : ref);
             if (!mergeRef.matches()) {
@@ -66,7 +67,7 @@ final class CiBuildContext {
             }
             requestId = mergeRef.group(1);
             branch = literalPullRequestBranch(project, providers, "GITHUB_BASE_REF");
-            literalPullRequestBranch(project, providers, "GITHUB_HEAD_REF");
+            sourceBranch = literalPullRequestBranch(project, providers, "GITHUB_HEAD_REF");
             if (!isLine(branch, primary)) {
                 throw invalid("pull_request target '" + branch + "' must be the primary branch or a maintenance branch.");
             }
@@ -109,7 +110,11 @@ final class CiBuildContext {
                 throw invalid("ref '" + name + "' must point directly to a commit.");
             }
             if (local && line.equals(branch)) {
-                localEventBranch = candidate;
+                // A verified source ref can remain in place when HEAD is detached.
+                boolean sourceRef = line.equals(sourceBranch) && candidate.tip().equals(sourceSha);
+                if (!sourceRef) {
+                    localEventBranch = candidate;
+                }
                 continue;
             }
             Git.Ref previous = refs.putIfAbsent(line, candidate);

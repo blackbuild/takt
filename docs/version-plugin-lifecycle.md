@@ -228,6 +228,9 @@ compatible when its tip is on that tracking tip's first-parent history.
 - When a workflow deliberately checks out the pull request source, set the environment variable
   `TAKT_GITHUB_PR_HEAD_SHA` to `${{ github.event.pull_request.head.sha }}`. It must equal the full actual
   HEAD SHA and differ from `GITHUB_SHA`. The event merge object may be absent from the checkout.
+  If the source and target branch names match, a direct local branch of that name at the verified
+  source SHA represents the source, including with detached HEAD. Target evidence still comes from
+  the target tracking refs.
   Git must report exactly one merge base between HEAD and the target tip, and it must be on both
   first-parent histories. The lifecycle core comes from the target line at that fork.
 
