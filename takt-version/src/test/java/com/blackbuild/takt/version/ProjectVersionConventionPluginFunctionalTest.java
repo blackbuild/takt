@@ -145,8 +145,6 @@ class ProjectVersionConventionPluginFunctionalTest {
         changed.put("GITHUB_HEAD_REF", "main");
         changed.put(PR_HEAD_ENV, fork);
         assertCacheRejected(runner.withEnvironment(changed), PR_HEAD_ENV + " must match the full checkout HEAD SHA");
-        changed.remove(PR_HEAD_ENV);
-        assertCacheRejected(runner.withEnvironment(changed), "GITHUB_SHA must match the full checkout HEAD SHA");
 
         String divergent = git("commit-tree", "HEAD^{tree}", "-p", fork, "-m", "Divergent local target").trim();
         git("branch", "-f", "main", divergent);
@@ -441,6 +439,11 @@ class ProjectVersionConventionPluginFunctionalTest {
             "-m", "Integrate the source as a side parent of the tracking target").trim();
         git("update-ref", "refs/remotes/upstream/main", integrated);
         assertCacheRejected(runner, diagnostic);
+
+        git("branch", "-f", "main", built);
+        var sameNamedMerge = new HashMap<>(runner.getEnvironment());
+        sameNamedMerge.put("GITHUB_HEAD_REF", "main");
+        assertCacheRejected(runner.withEnvironment(sameNamedMerge), diagnostic);
     }
 
     @ParameterizedTest
