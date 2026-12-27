@@ -119,6 +119,39 @@ class ProjectVersionConventionPluginFunctionalTest {
     }
 
     @Test
+    void distinguishesASameNamedForkSourceFromItsPullRequestTarget() throws Exception {
+        initialize("main");
+        annotate("v1.2.3");
+        String fork = head();
+        String target = git("commit-tree", "HEAD^{tree}", "-p", fork, "-m", "Advance the target").trim();
+        git("update-ref", "refs/remotes/upstream/main", target);
+        git("commit", "--allow-empty", "-m", "Build the fork contribution on its own main");
+        String source = head();
+        ciEnvironment = githubPullRequestSource("42", "main", "main", source);
+        String expected = "1.3.0-dev.pr.42+" + source;
+        var runner = cachedVersionRunner("printVersion");
+        assertCachedOutput(runner, "Configuration cache entry stored.", expected);
+        assertCachedOutput(runner, "Reusing configuration cache.", expected);
+
+        git("switch", "--detach");
+        assertCachedOutput(runner, "Configuration cache entry stored.", expected);
+        assertCachedOutput(runner, "Reusing configuration cache.", expected);
+
+        var validEnvironment = runner.getEnvironment();
+        var changed = new HashMap<>(validEnvironment);
+        changed.put("GITHUB_HEAD_REF", "feature/fix");
+        String diagnostic = "local branch 'main' is not on the first-parent history of the tracking ref";
+        assertCacheRejected(runner.withEnvironment(changed), diagnostic);
+        changed.put("GITHUB_HEAD_REF", "main");
+        changed.put(PR_HEAD_ENV, fork);
+        assertCacheRejected(runner.withEnvironment(changed), PR_HEAD_ENV + " must match the full checkout HEAD SHA");
+
+        String divergent = git("commit-tree", "HEAD^{tree}", "-p", fork, "-m", "Divergent local target").trim();
+        git("branch", "-f", "main", divergent);
+        assertCacheRejected(runner.withEnvironment(validEnvironment), diagnostic);
+    }
+
+    @Test
     void invalidatesThePullRequestSourceCacheForSourceEvidenceAndTheTargetTip() throws Exception {
         initialize("main");
         String fork = head();
@@ -376,28 +409,41 @@ class ProjectVersionConventionPluginFunctionalTest {
     }
 
     @Test
-    void allowsAnOlderLocalEventTipForPushesButRequiresMatchingPullRequestTargetTips() throws Exception {
+    void acceptsAnOlderLocalTargetOnTheTrackingLineAndKeepsTheTestedPullRequestCore() throws Exception {
         initialize("main");
+        annotate("v1.2.3");
+        String testedTarget = head();
         git("switch", "-c", "feature/fix");
         git("commit", "--allow-empty", "-m", "Build the feature");
-        git("switch", "main");
-        git("merge", "--no-ff", "feature/fix", "-m", "Create the pull request merge");
+        String source = head();
+        mergeIntoDetachedTarget(testedTarget, "feature/fix");
         String built = head();
-        String advanced = git("commit-tree", "HEAD^{tree}", "-p", built,
-            "-m", "Advance the tracking branch").trim();
-        git("update-ref", "refs/remotes/upstream/main", advanced);
-
-        ciEnvironment = githubPush("main", built);
-        assertVersion("0.1.0-dev.2+" + built);
-
         ciEnvironment = githubPullRequest("42", "main", "feature/fix", built);
-        assertVersionFailure("GitHub build context", "conflicting ref tips for branch 'main'");
-        git("switch", "--detach");
-        assertVersionFailure("GitHub build context", "conflicting ref tips for branch 'main'");
+        String expected = "1.3.0-dev.pr.42+" + built;
+        var runner = cachedVersionRunner("printVersion");
+        String advanced = git("commit-tree", "HEAD^{tree}", "-p", testedTarget,
+            "-m", "Advance the tracking branch independently").trim();
+        git("tag", "-a", "v2.0.0", "-m", "Release on the advanced target", advanced);
+        git("update-ref", "refs/remotes/upstream/main", testedTarget);
+        assertCachedOutput(runner, "Configuration cache entry stored.", expected);
 
-        git("update-ref", "refs/remotes/upstream/main", built);
-        git("switch", "main");
-        assertVersion("0.1.0-dev.pr.42+" + built);
+        git("update-ref", "refs/remotes/upstream/main", advanced);
+        assertCachedOutput(runner, "Configuration cache entry stored.", expected);
+        assertCachedOutput(runner, "Reusing configuration cache.", expected);
+
+        git("branch", "-f", "main", source);
+        String diagnostic = "local branch 'main' is not on the first-parent history of the tracking ref";
+        assertCacheRejected(runner, diagnostic);
+
+        String integrated = git("commit-tree", "HEAD^{tree}", "-p", advanced, "-p", source,
+            "-m", "Integrate the source as a side parent of the tracking target").trim();
+        git("update-ref", "refs/remotes/upstream/main", integrated);
+        assertCacheRejected(runner, diagnostic);
+
+        git("branch", "-f", "main", built);
+        var sameNamedMerge = new HashMap<>(runner.getEnvironment());
+        sameNamedMerge.put("GITHUB_HEAD_REF", "main");
+        assertCacheRejected(runner.withEnvironment(sameNamedMerge), diagnostic);
     }
 
     @ParameterizedTest

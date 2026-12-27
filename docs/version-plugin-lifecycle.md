@@ -220,7 +220,8 @@ full event merge SHA in `GITHUB_SHA`.
 
 The target in `GITHUB_BASE_REF` must be the configured primary branch or a maintenance branch. Any supplied
 `referenceBranch` must match the target. At least one direct target tracking ref must be present in the
-checkout, and any direct refs for the target must agree on their tip.
+checkout. All direct target tracking refs must agree on their tip. A direct local target branch is
+compatible when its tip is on that tracking tip's first-parent history.
 
 - For the default GitHub merge checkout, leave `TAKT_GITHUB_PR_HEAD_SHA` unset. HEAD must match `GITHUB_SHA`
   and have exactly two parents. The merge's first parent must be on the target tip's first-parent history.
@@ -228,6 +229,9 @@ checkout, and any direct refs for the target must agree on their tip.
 - When a workflow deliberately checks out the pull request source, set the environment variable
   `TAKT_GITHUB_PR_HEAD_SHA` to `${{ github.event.pull_request.head.sha }}`. It must equal the full actual
   HEAD SHA and differ from `GITHUB_SHA`. The event merge object may be absent from the checkout.
+  If the source and target branch names match, a direct local branch of that name at the verified
+  source SHA represents the source, including with detached HEAD. Target evidence still comes from
+  the target tracking refs.
   Git must report exactly one merge base between HEAD and the target tip, and it must be on both
   first-parent histories. The lifecycle core comes from the target line at that fork.
 
