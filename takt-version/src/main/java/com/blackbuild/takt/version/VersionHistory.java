@@ -246,6 +246,19 @@ final class VersionHistory {
         return forkState.core().toString();
     }
 
+    String pullRequestCore(VersionHistory testedTarget, String line) {
+        State targetState = testedTarget.branchState(line, true);
+        if (events.higherKey(testedTarget.tip) != null) {
+            if (line.equals(primaryBranch)) {
+                // Tags on the tested merge can belong to maintenance on the same history.
+                validateBranchIndependentTransitions();
+            } else {
+                branchState(line, false);
+            }
+        }
+        return targetState.core().toString();
+    }
+
     private State branchState(String line, boolean requireAnchor) {
         return branchState(line, requireAnchor, FinalAtHead.ADVANCE_CORE);
     }
