@@ -468,8 +468,12 @@ class ProjectVersionConventionPluginFunctionalTest {
 
         git("tag", "stage/1.2.4/candidate");
         assertVersionFailure("stage/1.2.4/candidate", "annotated");
+        git("switch", "release/1.2.x");
+        assertVersionFailure("stage/1.2.4/candidate", "annotated");
         git("tag", "-d", "stage/1.2.4/candidate", "v1.2.4");
         annotate("v1.2.2");
+        assertVersionFailure("v1.2.2", "moves the active core backward");
+        git("switch", "--detach");
         assertVersionFailure("v1.2.2", "moves the active core backward");
         git("tag", "-d", "v1.2.2");
         annotate("v2.0.0");
@@ -486,8 +490,9 @@ class ProjectVersionConventionPluginFunctionalTest {
         assertVersion(dirty);
     }
 
-    @Test
-    void validatesTagsAgainstTheLogicalMaintenanceTargetRegardlessOfCheckoutName() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void validatesTagsAgainstTheLogicalMaintenanceTargetRegardlessOfCheckoutName(boolean sourceCheckout) throws Exception {
         initialize("main");
         annotate("v1.2.3");
         git("branch", "release/1.2.x");
@@ -497,7 +502,8 @@ class ProjectVersionConventionPluginFunctionalTest {
         git("switch", "main");
         git("merge", "--no-ff", "feature/fix", "-m", "Create the pull request merge");
         String built = head();
-        ciEnvironment = githubPullRequest("42", "release/1.2.x", "feature/fix", built);
+        ciEnvironment = sourceCheckout ? githubPullRequestSource("42", "release/1.2.x", "main", built)
+            : githubPullRequest("42", "release/1.2.x", "feature/fix", built);
 
         annotate("v2.0.0");
         assertVersionFailure("v2.0.0", "does not match release line 'release/1.2.x'");
