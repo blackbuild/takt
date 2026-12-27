@@ -3,6 +3,7 @@
 The maintainer accepted these lifecycle rules for Takt's first release.
 This record updates the lifecycle and query design in [ADR 0003](adr/0003-credentials-free-project-version-convention.md).
 The [implementation plan](version-plugin-implementation-plan.md) controls slice admission.
+If Gradle configuration fails, use the [lifecycle recovery runbook](version-plugin-lifecycle-recovery.md).
 
 ## Invariants and ownership
 

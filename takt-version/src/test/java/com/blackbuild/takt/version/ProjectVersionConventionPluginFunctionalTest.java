@@ -2229,6 +2229,25 @@ class ProjectVersionConventionPluginFunctionalTest {
     }
 
     @Test
+    void laterBumpDoesNotRestoreConfigurationAfterABackwardFinalInMigratedHistory() throws Exception {
+        initialize("main");
+        annotate("version-policy/1");
+        annotate("stage/2.3.0/bump");
+        assertVersion("2.3.0-dev.0+" + head());
+
+        git("commit", "--allow-empty", "-m", "Commit with a backward final");
+        annotate("v1.9.0");
+        String diagnostic = "Tag 'v1.9.0' moves the active core backward from 2.3.0.";
+        String beforeBump = taskFailureOutput("help");
+        assertTrue(beforeBump.contains(diagnostic), beforeBump);
+
+        git("commit", "--allow-empty", "-m", "Try to resume at a higher core");
+        annotate("stage/2.4.0/bump");
+        String afterBump = taskFailureOutput("help", "-Ptakt.version.ci=off");
+        assertTrue(afterBump.contains(diagnostic), afterBump);
+    }
+
+    @Test
     void startsBothLinesAtTheCutoverCutAndPreservesDetachedBuilds() throws Exception {
         initialize("main");
         git("tag", "v1.0");

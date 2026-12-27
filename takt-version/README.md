@@ -29,4 +29,5 @@ targeting a primary or maintenance branch. Deliberate source checkouts require
 version. Set `takt.version.ci=off` to select Git-only calculation.
 
 The [Git version lifecycle](../docs/version-plugin-lifecycle.md) explains the required Git state, branch and tag
-rules, `canRelease` local preflight, and the `versionPolicy` extension. 
+rules, `canRelease` local preflight, and the `versionPolicy` extension. If configuration fails, start with the
+[lifecycle recovery runbook](../docs/version-plugin-lifecycle-recovery.md).
