@@ -9,8 +9,12 @@ import org.gradle.api.Project;
 import org.gradle.api.Task;
 import org.gradle.api.provider.Property;
 import org.gradle.api.provider.Provider;
+import org.gradle.api.provider.ValueSource;
+import org.gradle.api.provider.ValueSourceParameters;
 import org.gradle.process.ExecOutput;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -87,11 +91,15 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
             cleanVersion = featureVersion(project, branch, head, path, tags, history, primaryBranch, ciContext);
         }
 
-        String version = worktreeDirty(project).get() ? dirtyVersion(cleanVersion, head) : cleanVersion;
+        boolean dirty = worktreeDirty(project).get();
+        String version = dirty ? dirtyVersion(cleanVersion, head) : cleanVersion;
         project.allprojects(candidate -> candidate.setVersion(version));
         Property<String> selectedVersion = project.getObjects().property(String.class).value(version);
         project.getTasks().register("printVersion", task -> task.doLast(ignored -> System.out.println(selectedVersion.get())));
         VersionPolicy policy = project.getExtensions().create("versionPolicy", VersionPolicy.class);
+        policy.initializeBuildTimestamp(dirty
+            ? project.getProviders().of(InvocationTime.class, spec -> {})
+            : Git.committerTime(project, head));
         policy.getRequireMainRc().convention(true);
         policy.getRequireMaintenanceRc().convention(false);
         policy.finalBuild = (commit, line, expectedVersion) -> {
@@ -104,6 +112,17 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
             task.setDescription("Prints the proposed version after checking local Git release prerequisites.");
             task.doLast(releaseCheck(project, history, branch, head, policy, primaryBranch, ciContext));
         });
+    }
+
+    // Gradle obtains this once per build when first queried, including on a configuration cache hit.
+    static abstract class InvocationTime implements ValueSource<Instant, ValueSourceParameters.None> {
+        public InvocationTime() {
+        }
+
+        @Override
+        public Instant obtain() {
+            return Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        }
     }
 
     private String primaryBranch(Project project) {

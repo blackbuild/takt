@@ -4,8 +4,10 @@ package com.blackbuild.takt.version;
 
 import org.gradle.api.GradleException;
 import org.gradle.api.Project;
+import org.gradle.api.provider.Provider;
 import org.gradle.process.ExecOutput;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -63,6 +65,20 @@ final class Git {
             throw new GradleException("Git " + arguments[0] + " failed while reading version history.");
         }
         return output.getStandardOutput().getAsText().get().trim();
+    }
+
+    static Provider<Instant> committerTime(Project project, String commit) {
+        ExecOutput output = tryGit(project, "show", "-s", "--no-notes", "--no-show-signature", "--format=%ct", commit, "--");
+        return output.getResult().zip(output.getStandardOutput().getAsText(), (result, text) -> {
+            if (result.getExitValue() != 0) {
+                throw new GradleException("Git show failed while reading the build timestamp for " + commit + ".");
+            }
+            try {
+                return Instant.ofEpochSecond(Long.parseLong(text.trim()));
+            } catch (NumberFormatException e) {
+                throw new GradleException("Git show returned an invalid committer timestamp for " + commit + ".", e);
+            }
+        });
     }
 
     static List<String> gitLines(Project project, String... arguments) {

@@ -32,3 +32,52 @@ version. Set `takt.version.ci=off` to select Git-only calculation.
 The [Git version lifecycle](../docs/version-plugin-lifecycle.md) explains the required Git state, branch and tag
 rules, `canRelease` local preflight, and the `versionPolicy` extension. If configuration fails, start with the
 [lifecycle recovery runbook](../docs/version-plugin-lifecycle-recovery.md).
+
+## Use the build timestamp
+
+`versionPolicy.buildTimestamp` is a read-only `Provider<Instant>` from the root project. Every consumer gets
+the same value to whole-second precision. The provider uses the checkout observed by ordinary version
+selection. Run Gradle again after changing the checkout.
+
+- **Clean checkout** uses the Git committer time of the admitted `HEAD`. Named, detached and tagged builds
+  of that commit agree. A GitHub pull request build uses the tested merge commit for a merge checkout and
+  the checked-out source commit for an intentional source checkout. A failed Git read fails the timestamp query.
+- **Dirty checkout** uses the wall-clock time at the first timestamp query in that Gradle invocation. Tracked,
+  staged and unignored untracked changes follow the version plugin's existing dirty rules. Dirty timestamps
+  are invocation-specific and cannot be reproduced from the commit. Ignored build output leaves the checkout clean.
+
+Add this task to the root `build.gradle` after applying the plugin, then run
+`./gradlew writeBuildTimestamp --configuration-cache`.
+
+```groovy
+abstract class WriteBuildTimestamp extends DefaultTask {
+    @Input abstract Property<java.time.Instant> getTimestamp()
+    @OutputFile abstract RegularFileProperty getOutputFile()
+
+    @TaskAction void write() {
+        outputFile.get().asFile.text = timestamp.get().toString()
+    }
+}
+
+def buildTimestamp = versionPolicy.buildTimestamp
+tasks.register('writeBuildTimestamp', WriteBuildTimestamp) {
+    timestamp.set(buildTimestamp)
+    outputFile.set(layout.buildDirectory.file('build-timestamp.txt'))
+}
+```
+
+Wire the root provider into task inputs so clean tasks can stay up-to-date and dirty invocations can obtain
+a fresh timestamp even when reusing the configuration cache. Querying the provider during configuration
+makes the timestamp a configuration input, so it can invalidate the cache when it changes.
+
+Use `buildTimestamp.map { it.epochSecond }` for Unix epoch seconds (`SOURCE_DATE_EPOCH`) or
+`buildTimestamp.map { it.toString() }` for UTC ISO-8601. Consumers choose the serialization and any
+format-specific normalization for their outputs.
+
+In a clean Maven checkout, apply the same commit-time convention by passing the commit's epoch seconds to
+timestamp-aware plugins. See [Maven's reproducible builds guide](https://maven.apache.org/guides/mini/guide-reproducible-builds.html).
+
+```sh
+timestamp=$(git show -s --format=%ct HEAD) &&
+  mvn -Dproject.build.outputTimestamp="$timestamp" verify
+```

@@ -4,6 +4,7 @@ package com.blackbuild.takt.version;
 
 import org.gradle.testkit.runner.BuildResult;
 import org.gradle.testkit.runner.GradleRunner;
+import org.gradle.testkit.runner.TaskOutcome;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -19,6 +20,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -29,14 +32,44 @@ import java.util.zip.ZipFile;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ProjectVersionConventionPluginFunctionalTest {
 
     private static final String CREDENTIAL_NAME = "GITHUB_TOKEN";
     private static final String CREDENTIAL_VALUE = "version-fixture-credential-sentinel";
     private static final String PR_HEAD_ENV = "TAKT_GITHUB_PR_HEAD_SHA";
+
+    private static final String WRITE_BUILD_TIMESTAMP = """
+
+            abstract class WriteBuildTimestamp extends DefaultTask {
+                @Input abstract Property<java.time.Instant> getBuildTimestamp()
+                @OutputFile abstract RegularFileProperty getOutputFile()
+                @Internal boolean waitForChild = false
+
+                @TaskAction void write() {
+                    def timestamp = buildTimestamp.get()
+                    assert timestamp == buildTimestamp.get()
+                    outputFile.get().asFile.text = timestamp.toString()
+                    if (waitForChild) sleep(1100)
+                }
+            }
+
+            allprojects {
+                def timestamp = rootProject.versionPolicy.buildTimestamp
+                def output = rootProject.layout.buildDirectory.file("timestamp-${name}.txt")
+                def isRoot = project == rootProject
+                def delay = providers.gradleProperty('waitForTimestampChild').present
+                tasks.register('writeBuildTimestamp', WriteBuildTimestamp) {
+                    buildTimestamp.set(timestamp)
+                    outputFile.set(output)
+                    waitForChild = isRoot && delay
+                    if (!isRoot) mustRunAfter(':writeBuildTimestamp')
+                }
+            }
+            """;
 
     private static final String FINAL_BUILD_ADAPTER = """
 
@@ -69,6 +102,87 @@ class ProjectVersionConventionPluginFunctionalTest {
     private ServerSocket origin;
     private boolean gitAudited;
     private Map<String, String> ciEnvironment = Map.of();
+
+    @Test
+    void exposesTheCommitterTimeOfTheBuiltCommitBeyondTheVersionAnchor() throws Exception {
+        initialize("main", WRITE_BUILD_TIMESTAMP);
+        gitAt("2022-10-12T03:04:05Z", "commit", "--allow-empty", "-m", "Start candidate stage");
+        annotate("stage/1.2.3/candidate");
+        assertTimestamp("2022-10-12T03:04:05Z");
+        String timestamp = "2023-02-04T05:06:07Z";
+        gitAt(timestamp, "commit", "--allow-empty", "-m", "Build a descendant of the candidate anchor");
+        assertVersion("1.2.3-rc.1");
+        assertTimestamp(timestamp);
+        git("switch", "--detach");
+        assertTimestamp(timestamp, "-PreferenceBranch=main");
+        annotate("v1.2.3-rc.1");
+        assertTimestamp(timestamp);
+        ciEnvironment = githubTagPush("v1.2.3-rc.1", head());
+        assertTimestamp(timestamp);
+    }
+
+    @Test
+    void selectsFreshDirtyTaskInputsOnConfigurationCacheHitsAndRestoresCleanTime() throws Exception {
+        initialize("main", WRITE_BUILD_TIMESTAMP);
+        String committed = "2023-02-04T05:06:07Z";
+        gitAt(committed, "commit", "--allow-empty", "-m", "Give the test build a known timestamp");
+        var runner = cachedVersionRunner("writeBuildTimestamp", "-PwaitForTimestampChild");
+
+        assertTimestampTasks(runTimestamp(runner), TaskOutcome.SUCCESS);
+        assertEquals(Instant.parse(committed), readTimestamp());
+        var cleanHit = runTimestamp(runner);
+        assertTrue(cleanHit.getOutput().contains("Reusing configuration cache."), cleanHit.getOutput());
+        assertTimestampTasks(cleanHit, TaskOutcome.UP_TO_DATE);
+
+        Files.writeString(projectDirectory.resolve("build/ignored.txt"), "ignored output");
+        assertTimestampTasks(runTimestamp(runner), TaskOutcome.UP_TO_DATE);
+        assertEquals(Instant.parse(committed), readTimestamp());
+
+        Path tracked = projectDirectory.resolve(".gitignore");
+        Files.writeString(tracked, "# tracked change\n", StandardOpenOption.APPEND);
+        Instant first = assertDirtyTimestamp(runner, false);
+        assertTrue(assertDirtyTimestamp(runner, true).isAfter(first));
+
+        var noCache = versionRunner("writeBuildTimestamp", "-PwaitForTimestampChild", "--no-configuration-cache");
+        git("add", ".gitignore");
+        Instant staged = assertDirtyTimestamp(noCache, false);
+        git("restore", "--staged", "--worktree", "--", ".gitignore");
+        Path untracked = Files.writeString(projectDirectory.resolve("untracked.txt"), "untracked");
+        assertTrue(assertDirtyTimestamp(noCache, false).isAfter(staged));
+        Files.delete(untracked);
+
+        assertTimestampTasks(runTimestamp(runner), TaskOutcome.SUCCESS);
+        assertEquals(Instant.parse(committed), readTimestamp());
+        assertTimestampTasks(runTimestamp(runner), TaskOutcome.UP_TO_DATE);
+    }
+
+    @Test
+    void rejectsReplacingTheBuildTimestampThroughTheGroovyDsl() throws Exception {
+        initialize("main", """
+            versionPolicy.buildTimestamp = providers.provider { java.time.Instant.EPOCH }
+            """);
+
+        String output = taskFailureOutput("printVersion");
+        assertTrue(output.contains("read-only property 'buildTimestamp'"), output);
+    }
+
+    @Test
+    void failsALazyCleanTimestampQueryWhenGitFails() throws Exception {
+        assumeTrue(toolsDirectory.getFileSystem().supportedFileAttributeViews().contains("posix"));
+        initialize("main", WRITE_BUILD_TIMESTAMP);
+        var unused = versionRunner("printVersion");
+        var environment = new HashMap<>(unused.getEnvironment());
+        environment.put("VERSION_FIXTURE_FAIL_COMMITTER_TIME", "1");
+        var before = sourceSnapshot();
+        unused.withEnvironment(environment).build();
+        assertSourceSnapshot(before);
+        Path calls = toolsDirectory.resolve("calls");
+        assertFalse(Files.readString(calls).contains("show -s"));
+
+        String output = taskFailureOutput(versionRunner("writeBuildTimestamp").withEnvironment(environment));
+        assertTrue(output.contains("Git show failed while reading the build timestamp for " + head()), output);
+        assertTrue(Files.readString(calls).contains("--format=%ct " + head() + " --"));
+    }
 
     @Test
     void versionsADetachedGitHubPullRequestSourceFromItsForkDespiteANewerTargetCore() throws Exception {
@@ -270,12 +384,17 @@ class ProjectVersionConventionPluginFunctionalTest {
             def expected = providers.gradleProperty('expectedCiVersion').get()
             assert version.toString() == expected
             assert project(':child').version.toString() == expected
-            """);
+            """ + WRITE_BUILD_TIMESTAMP);
         annotate("v1.2.3");
         String target = head();
+        String sourceTime = "2023-02-04T05:06:07Z";
+        String mergeTime = "2023-02-05T05:06:07Z";
         git("switch", "-c", "feature/fix");
-        git("commit", "--allow-empty", "-m", "Build the feature");
-        mergeIntoDetachedTarget(target, "feature/fix");
+        gitAt(sourceTime, "commit", "--allow-empty", "-m", "Build the feature");
+        String source = head();
+        assertTimestamp(sourceTime, "-PexpectedCiVersion=1.3.0-dev.feature-fix.1+" + source);
+        git("switch", "--detach", target);
+        gitAt(mergeTime, "merge", "--no-ff", "feature/fix", "-m", "Create the pull request merge");
         String built = head();
         git("update-ref", "refs/remotes/upstream/main", target);
         git("branch", "-D", "main", "feature/fix");
@@ -283,6 +402,12 @@ class ProjectVersionConventionPluginFunctionalTest {
 
         String expected = "1.3.0-dev.pr.42+" + built;
         assertVersion(expected, "-PexpectedCiVersion=" + expected);
+        assertTimestamp(mergeTime, "-PexpectedCiVersion=" + expected);
+
+        git("switch", "--detach", source);
+        ciEnvironment = new HashMap<>(ciEnvironment);
+        ciEnvironment.put(PR_HEAD_ENV, source);
+        assertTimestamp(sourceTime, "-PexpectedCiVersion=1.3.0-dev.pr.42+" + source);
     }
 
     @Test
@@ -2794,6 +2919,44 @@ class ProjectVersionConventionPluginFunctionalTest {
         assertEquals(expected, reportedVersion(result, "child"));
     }
 
+    private BuildResult runTimestamp(GradleRunner runner) throws IOException {
+        var before = sourceSnapshot();
+        BuildResult result = runner.build();
+        assertSourceSnapshot(before);
+        return result;
+    }
+
+    private void assertTimestamp(String expected, String... properties) throws IOException {
+        runTimestamp(versionRunner("writeBuildTimestamp", properties));
+        assertEquals(Instant.parse(expected), readTimestamp());
+    }
+
+    private Instant readTimestamp() throws IOException {
+        String root = Files.readString(projectDirectory.resolve("build/timestamp-fixture.txt"));
+        assertEquals(root, Files.readString(projectDirectory.resolve("build/timestamp-child.txt")));
+        return Instant.parse(root);
+    }
+
+    private Instant assertDirtyTimestamp(GradleRunner runner, boolean cacheHit) throws IOException {
+        Instant earliest = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        var result = runTimestamp(runner);
+        Instant latest = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        if (cacheHit) {
+            assertTrue(result.getOutput().contains("Reusing configuration cache."), result.getOutput());
+        }
+        assertTimestampTasks(result, TaskOutcome.SUCCESS);
+        Instant timestamp = readTimestamp();
+        assertEquals(0, timestamp.getNano());
+        assertFalse(timestamp.isBefore(earliest) || timestamp.isAfter(latest),
+            () -> timestamp + " is outside the invocation interval [" + earliest + ", " + latest + "]");
+        return timestamp;
+    }
+
+    private void assertTimestampTasks(BuildResult result, TaskOutcome expected) {
+        assertEquals(expected, result.task(":writeBuildTimestamp").getOutcome(), result::getOutput);
+        assertEquals(expected, result.task(":child:writeBuildTimestamp").getOutcome(), result::getOutput);
+    }
+
     private Map<Path, String> sourceSnapshot() throws IOException {
         Map<Path, String> snapshot = new HashMap<>();
         try (var paths = Files.walk(projectDirectory)) {
@@ -2974,14 +3137,23 @@ class ProjectVersionConventionPluginFunctionalTest {
     }
 
     private String git(String... arguments) throws IOException, InterruptedException {
+        return git(Map.of(), arguments);
+    }
+
+    private void gitAt(String committerDate, String... arguments) throws IOException, InterruptedException {
+        git(Map.of("GIT_AUTHOR_DATE", "2022-01-03T04:05:06Z", "GIT_COMMITTER_DATE", committerDate), arguments);
+    }
+
+    private String git(Map<String, String> environment, String... arguments) throws IOException, InterruptedException {
         // Keep background maintenance from changing fixture files during source snapshots.
         var command = new ArrayList<>(List.of("git", "-c", "maintenance.auto=false"));
         command.addAll(List.of(arguments));
 
-        Process process = new ProcessBuilder(command)
+        var builder = new ProcessBuilder(command)
             .directory(projectDirectory.toFile())
-            .redirectErrorStream(true)
-            .start();
+            .redirectErrorStream(true);
+        builder.environment().putAll(environment);
+        Process process = builder.start();
         String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         int exitCode = process.waitFor();
         if (exitCode != 0) {
