@@ -94,7 +94,6 @@ final class CiBuildContext {
         boolean needsFork = !pullRequest && !exactTag && !isLine(branch, primary);
         var refs = new HashMap<String, Git.Ref>();
         Git.Ref localEventBranch = null;
-        boolean hasTracking = false;
         for (Git.Ref candidate : Git.refs(project, HEADS, REMOTES)) {
             String name = candidate.name();
             boolean local = name.startsWith(HEADS);
@@ -109,7 +108,7 @@ final class CiBuildContext {
             if (!candidate.pointsToCommit()) {
                 throw invalid("ref '" + name + "' must point directly to a commit.");
             }
-            if (!pullRequest && name.equals(ref)) {
+            if (local && line.equals(branch)) {
                 localEventBranch = candidate;
                 continue;
             }
@@ -117,18 +116,18 @@ final class CiBuildContext {
             if (previous != null && !previous.tip().equals(candidate.tip())) {
                 throw invalid("conflicting ref tips for branch '" + line + "'.");
             }
-            if (!local && line.equals(branch)) {
-                hasTracking = true;
-            }
         }
 
         BuildContext.PullRequest request = null;
         if (pullRequest) {
-            if (!hasTracking) {
+            Git.Ref tracking = refs.get(branch);
+            if (tracking == null) {
                 throw invalid("no direct remote-tracking ref for branch '" + branch + "'.");
             }
-            Git.Ref line = refs.get(branch);
-            var trackingHistory = gitLines(project, "rev-list", "--first-parent", line.tip());
+            var trackingHistory = gitLines(project, "rev-list", "--first-parent", tracking.tip());
+            if (localEventBranch != null && !trackingHistory.contains(localEventBranch.tip())) {
+                throw invalid("local branch '" + branch + "' is not on the first-parent history of the tracking ref.");
+            }
             List<String> targetHistory = sourceSha == null
                 ? pullRequestMergeTarget(project, head, branch, trackingHistory)
                 : pullRequestSourceTarget(project, head, branch, checkoutHistory, trackingHistory);

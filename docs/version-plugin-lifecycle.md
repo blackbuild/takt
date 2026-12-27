@@ -219,7 +219,8 @@ full event merge SHA in `GITHUB_SHA`.
 
 The target in `GITHUB_BASE_REF` must be the configured primary branch or a maintenance branch. Any supplied
 `referenceBranch` must match the target. At least one direct target tracking ref must be present in the
-checkout, and any direct refs for the target must agree on their tip.
+checkout. All direct target tracking refs must agree on their tip. A direct local target branch is
+compatible when its tip is on that tracking tip's first-parent history.
 
 - For the default GitHub merge checkout, leave `TAKT_GITHUB_PR_HEAD_SHA` unset. HEAD must match `GITHUB_SHA`
   and have exactly two parents. The merge's first parent must be on the target tip's first-parent history.
