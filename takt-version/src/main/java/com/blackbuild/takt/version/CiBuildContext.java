@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 import static com.blackbuild.takt.version.Git.HEADS;
+import static com.blackbuild.takt.version.Git.TAGS;
 import static com.blackbuild.takt.version.Git.git;
 import static com.blackbuild.takt.version.Git.gitLines;
 import static com.blackbuild.takt.version.VersionHistory.isLine;
@@ -28,7 +29,7 @@ final class CiBuildContext {
     }
 
     static BuildContext resolve(Project project, String head, List<String> checkoutHistory, String primary,
-                                boolean exactTag) {
+                                VersionHistory history) {
         ProviderFactory providers = project.getProviders();
         String mode = providers.gradleProperty(MODE_PROPERTY).getOrElse("auto");
         switch (mode) {
@@ -46,17 +47,22 @@ final class CiBuildContext {
                 throw new GradleException(MODE_PROPERTY + " must be off, auto, or github.");
         }
 
-        return resolveGitHub(project, providers, head, checkoutHistory, primary, exactTag);
+        return resolveGitHub(project, providers, head, checkoutHistory, primary, history);
     }
 
     private static BuildContext resolveGitHub(Project project, ProviderFactory providers, String head,
-                                             List<String> checkoutHistory, String primary, boolean exactTag) {
+                                             List<String> checkoutHistory, String primary, VersionHistory history) {
         String event = environment(providers, "GITHUB_EVENT_NAME");
         boolean pullRequest = "pull_request".equals(event);
         if (!pullRequest && !"push".equals(event)) {
             throw invalid("requires GITHUB_EVENT_NAME=push or pull_request. Other GitHub events are unsupported.");
         }
         String ref = environment(providers, "GITHUB_REF");
+        String eventSha = environment(providers, "GITHUB_SHA");
+        if (!pullRequest && ref != null && ref.startsWith(TAGS)) {
+            requireEventHead(head, eventSha);
+            return resolveTagPush(project, providers, head, ref.substring(TAGS.length()), history);
+        }
         String branch;
         String requestId = null;
         String sourceBranch = null;
@@ -74,12 +80,11 @@ final class CiBuildContext {
         } else {
             branch = pushBranch(project, providers, ref);
         }
-        String eventSha = environment(providers, "GITHUB_SHA");
         String sourceSha = pullRequest ? environment(providers, PR_HEAD_ENV) : null;
         if (sourceSha != null) {
             validatePullRequestSourceSha(head, sourceSha, eventSha);
-        } else if (!head.equals(eventSha)) {
-            throw invalid("GITHUB_SHA must match the full checkout HEAD SHA.");
+        } else {
+            requireEventHead(head, eventSha);
         }
 
         String physical = Git.namedCheckout(project, true);
@@ -92,7 +97,7 @@ final class CiBuildContext {
             throw invalid("referenceBranch must match the GitHub " + branchType + " '" + branch + "'.");
         }
 
-        boolean needsFork = !pullRequest && !exactTag && !isLine(branch, primary);
+        boolean needsFork = !pullRequest && !history.hasExactRelease() && !isLine(branch, primary);
         var refs = new HashMap<String, Git.Ref>();
         Git.Ref localEventBranch = null;
         for (Git.Ref candidate : Git.refs(project, HEADS, REMOTES)) {
@@ -144,6 +149,27 @@ final class CiBuildContext {
             throw invalid("no direct lifecycle ref for primary branch '" + primary + "'.");
         }
         return new BuildContext(head, physical, branch, refs, request);
+    }
+
+    private static BuildContext resolveTagPush(Project project, ProviderFactory providers, String head,
+                                               String tag, VersionHistory history) {
+        String refName = environment(providers, "GITHUB_REF_NAME");
+        if (refName != null && !refName.equals(tag)) {
+            throw invalid("GITHUB_REF_NAME must match the tag in GITHUB_REF.");
+        }
+        if (!history.isDirectReleaseTagAtHead(tag)) {
+            throw invalid("GITHUB_REF must name a direct annotated release tag that peels to HEAD.");
+        }
+        if (providers.gradleProperty("referenceBranch").isPresent()) {
+            throw invalid("referenceBranch cannot be supplied for a tag push.");
+        }
+        return new BuildContext(head, Git.namedCheckout(project, false), null, Map.of(), null);
+    }
+
+    private static void requireEventHead(String head, String eventSha) {
+        if (!head.equals(eventSha)) {
+            throw invalid("GITHUB_SHA must match the full checkout HEAD SHA.");
+        }
     }
 
     private static void validatePushRefs(Project project, String head, String branch, String physical,
@@ -211,7 +237,7 @@ final class CiBuildContext {
 
     private static String pushBranch(Project project, ProviderFactory providers, String ref) {
         if (ref == null || !ref.startsWith(HEADS)) {
-            throw invalid("requires GITHUB_REF=refs/heads/<branch> for a branch push.");
+            throw invalid("requires GITHUB_REF=refs/heads/<branch> or refs/tags/<tag> for a push.");
         }
         String branch = ref.substring(HEADS.length());
         if (!Git.isLiteralBranch(project, branch)) {

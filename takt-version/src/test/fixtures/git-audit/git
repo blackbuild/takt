@@ -57,7 +57,7 @@ allow_git() {
         { full_object_id "$3" || branch_ref "$3"; } ;;
     for-each-ref)
       { [ "$#" -eq 3 ] && [ "$3" = refs/tags/ ] &&
-        [ "$2" = '--format=%(refname)%09%(objecttype)%09%(objectname)%09%(*objecttype)%09%(*objectname)' ]; } ||
+        [ "$2" = '--format=%(refname)%09%(symref)%09%(objecttype)%09%(objectname)%09%(*objecttype)%09%(*objectname)' ]; } ||
       { [ "$#" -eq 3 ] && [ "$2" = '--format=%(refname)%09%(symref)%09%(objecttype)%09%(objectname)' ] &&
         branch_ref "$3"; } ||
       { [ "$#" -eq 4 ] && [ "$2" = '--format=%(refname)%09%(symref)%09%(objecttype)%09%(objectname)' ] &&

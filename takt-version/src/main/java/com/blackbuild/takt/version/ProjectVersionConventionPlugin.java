@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 
 import static com.blackbuild.takt.version.Git.HEADS;
+import static com.blackbuild.takt.version.Git.TAGS;
 import static com.blackbuild.takt.version.Git.git;
 import static com.blackbuild.takt.version.Git.gitLines;
 import static com.blackbuild.takt.version.Git.tryGit;
@@ -67,9 +68,9 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
         List<VersionHistory.GitTag> tags = observeTags(project);
         VersionHistory history = new VersionHistory(path, tags, primaryBranch);
         boolean tagged = history.hasExactRelease();
-        BuildContext ciContext = CiBuildContext.resolve(project, head, path, primaryBranch, tagged);
+        BuildContext ciContext = CiBuildContext.resolve(project, head, path, primaryBranch, history);
         var pullRequest = ciContext == null ? null : ciContext.pullRequest();
-        String branch = ciContext == null ? checkoutBranch(project, head, tagged) : ciContext.logicalBranch();
+        String branch = ciContext == null ? checkoutBranch(project, head, tagged) : ciContext.versionBranch();
         String cleanVersion;
         if (pullRequest != null) {
             var targetHistory = new VersionHistory(pullRequest.targetHistory(), tags, primaryBranch);
@@ -222,16 +223,16 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
                     + ". Check out the intended commit and supply its full SHA.");
             }
             List<String> path = gitLines(project, "rev-list", "--first-parent", head);
+            if (ciContext != null && (!head.equals(ciContext.head()) || !checkedOutLine.equals(ciContext.physicalBranch()))) {
+                throw checkoutChanged();
+            }
+            var history = new VersionHistory(path, observeTags(project), primaryBranch);
             if (ciContext != null) {
-                if (!head.equals(ciContext.head()) || !checkedOutLine.equals(ciContext.physicalBranch())) {
-                    throw checkoutChanged();
-                }
-                CiBuildContext.resolve(project, head, path, primaryBranch, false);
+                CiBuildContext.resolve(project, head, path, primaryBranch, history);
             }
             if (!project.getProviders().gradleProperty("version.stage").getOrElse("final").equals("final")) {
                 throw new GradleException("Final selection requires canRelease final. Remove version.stage or set it to final.");
             }
-            var history = new VersionHistory(path, observeTags(project), primaryBranch);
             var requireRc = rcPolicy(policy, line, primaryBranch);
             String exact = history.releaseProposal(line, "final")
                 .checkedVersion(requireRc::get, worktreeDirty(project)::get);
@@ -251,8 +252,14 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
     }
 
     private void requireOrdinaryReleaseContext(BuildContext context) {
-        if (context != null && context.pullRequest() != null) {
+        if (context == null) {
+            return;
+        }
+        if (context.pullRequest() != null) {
             throw new GradleException("Pull request builds are development-only.");
+        }
+        if (context.logicalBranch() == null) {
+            throw new GradleException("GitHub tag pushes do not supply a release branch context.");
         }
     }
 
@@ -268,18 +275,19 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
     private List<VersionHistory.GitTag> observeTags(Project project) {
         List<VersionHistory.GitTag> tags = new ArrayList<>();
         for (String ref : gitLines(project, "for-each-ref",
-            "--format=%(refname)%09%(objecttype)%09%(objectname)%09%(*objecttype)%09%(*objectname)", "refs/tags/")) {
+            "--format=%(refname)%09%(symref)%09%(objecttype)%09%(objectname)%09%(*objecttype)%09%(*objectname)", TAGS)) {
             String[] fields = ref.split("\t", -1);
-            String name = fields[0].substring("refs/tags/".length());
+            String name = fields[0].substring(TAGS.length());
             if (!VersionHistory.reserved(name)) {
                 continue;
             }
 
-            boolean annotated = fields[1].equals("tag");
-            String commit = fields[1].equals("commit") ? fields[2] : null;
-            if (annotated && fields[3].equals("commit")) {
-                commit = fields[4];
-            } else if (annotated && fields[3].equals("tag")) {
+            boolean symbolic = !fields[1].isEmpty();
+            boolean annotated = fields[2].equals("tag");
+            String commit = fields[2].equals("commit") ? fields[3] : null;
+            if (annotated && fields[4].equals("commit")) {
+                commit = fields[5];
+            } else if (annotated && fields[4].equals("tag")) {
                 ExecOutput peeled = tryGit(project, "rev-parse", "--verify", fields[0] + "^{commit}");
                 if (peeled.getResult().get().getExitValue() == 0) {
                     commit = peeled.getStandardOutput().getAsText().get().trim();
@@ -288,7 +296,7 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
             if (commit == null && name.equals(VersionHistory.POLICY_TAG)) {
                 throw new GradleException("Tag '" + name + "' must peel to a commit.");
             }
-            tags.add(new VersionHistory.GitTag(name, commit, annotated));
+            tags.add(new VersionHistory.GitTag(name, commit, annotated, symbolic));
         }
         return tags;
     }

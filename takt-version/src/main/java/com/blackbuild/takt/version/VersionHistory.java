@@ -138,6 +138,12 @@ final class VersionHistory {
         return exactRelease != null;
     }
 
+    boolean isDirectReleaseTagAtHead(String name) {
+        GitTag tag = localTag(name);
+        return tag != null && !tag.symbolic() && tag.annotated() && head.equals(tag.commit())
+            && RELEASE.matcher(name).matches();
+    }
+
     String buildVersion(String branch, String head) {
         if (branch == null) {
             if (hasExactRelease()) {
@@ -372,7 +378,7 @@ final class VersionHistory {
         return new GradleException("Tag '" + name + "' " + rule + ".");
     }
 
-    record GitTag(String name, String commit, boolean annotated) {}
+    record GitTag(String name, String commit, boolean annotated, boolean symbolic) {}
 
     record ReleaseProposal(String version, String missingRcEvidence) {
         String checkedVersion(BooleanSupplier requireRc, BooleanSupplier dirty) {
