@@ -627,6 +627,121 @@ class ProjectVersionConventionPluginFunctionalTest {
     }
 
     @Test
+    void versionsADetachedGitHubTagPushWithoutLocalBranches() throws Exception {
+        initialize("main", FINAL_BUILD_ADAPTER);
+        String target = head();
+        git("switch", "-c", "feature/fix");
+        git("commit", "--allow-empty", "-m", "Build the feature");
+        git("switch", "main");
+        git("merge", "--no-ff", "feature/fix", "-m", "Create the tested merge");
+        annotate("v1.2.0");
+        String built = head();
+        git("switch", "--detach");
+        git("branch", "-D", "main", "feature/fix");
+        ciEnvironment = githubTagPush("v1.2.0", built);
+
+        assertVersion("1.2.0");
+        assertPreflightFailure("GitHub tag pushes do not supply a release branch context");
+        assertFinalBuildFailure("GitHub tag pushes do not supply a release branch context", finalInputs(built, "main", "1.2.0"));
+
+        git("update-ref", "refs/remotes/upstream/main", target);
+        ciEnvironment = githubPullRequest("42", "main", "feature/fix", built);
+        assertVersion("0.1.0-dev.pr.42+" + built);
+        assertPreflightFailure("Pull request builds are development-only");
+        assertFinalBuildFailure("Pull request builds are development-only", finalInputs(built, "main", "1.2.0"));
+    }
+
+    @Test
+    void preservesExactTagPrecedenceWithoutGrantingReleaseAccessOnANamedCheckout() throws Exception {
+        initialize("main", FINAL_BUILD_ADAPTER);
+        String built = head();
+        annotate("stage/1.2.0/candidate");
+        annotate("v1.2.0-rc.0");
+        ciEnvironment = githubTagPush("v1.2.0-rc.0", built);
+
+        assertVersion("1.2.0-rc.0");
+        assertProposal("1.2.0", "-Ptakt.version.ci=off");
+        assertVersion("1.2.0", finalInputs(built, "main", "1.2.0", "-Ptakt.version.ci=off"));
+        assertPreflightFailure("GitHub tag pushes do not supply a release branch context");
+        assertFinalBuildFailure("GitHub tag pushes do not supply a release branch context", finalInputs(built, "main", "1.2.0"));
+        assertVersionFailure("GitHub build context", "referenceBranch cannot be supplied", "-PreferenceBranch=main");
+
+        annotate("v1.2.0");
+        assertVersion("1.2.0");
+    }
+
+    @Test
+    void validatesTagsAgainstTheNamedMaintenanceCheckoutOnAGitHubTagPush() throws Exception {
+        initialize("main");
+        annotate("v1.2.0");
+        git("switch", "-c", "release/1.2.x");
+        git("commit", "--allow-empty", "-m", "Maintain the release line");
+        annotate("v2.0.0");
+        ciEnvironment = githubTagPush("v2.0.0", head());
+
+        assertVersionFailure("v2.0.0", "does not match release line 'release/1.2.x'");
+        git("switch", "--detach");
+        assertVersion("2.0.0");
+    }
+
+    @Test
+    void rejectsTagPushesWithoutAValidEventTagAtHeadEvenWhenAnotherTagIsExact() throws Exception {
+        initialize("main");
+        annotate("v1.1.0");
+        git("commit", "--allow-empty", "-m", "Build the next release");
+        annotate("stage/1.2.0/candidate");
+        annotate("v1.2.0");
+        git("tag", "-a", "v1.2.1", "-m", "Tag points to a tree", "HEAD^{tree}");
+        git("symbolic-ref", "refs/tags/v1.2.0-rc.0", "refs/tags/v1.2.0");
+        String built = head();
+        git("switch", "--detach");
+
+        for (String tag : List.of("v1.1.0", "v1.2.1", "v1.2.2", "v1.2.0-rc.0", "stage/1.2.0/candidate", "../v1.2.0")) {
+            ciEnvironment = githubTagPush(tag, built);
+            assertVersionFailure("GitHub build context", "GITHUB_REF must name a direct annotated release tag that peels to HEAD");
+        }
+
+        git("tag", "v1.2.0-m.0");
+        ciEnvironment = githubTagPush("v1.2.0-m.0", built);
+        assertVersionFailure("v1.2.0-m.0", "must be annotated");
+        git("tag", "-d", "v1.2.0-m.0");
+        git("symbolic-ref", "--delete", "refs/tags/v1.2.0-rc.0");
+        annotate("v1.2.0-rc.2");
+        ciEnvironment = githubTagPush("v1.2.0-rc.2", built);
+        assertVersionFailure("v1.2.0-rc.2", "does not match its first-parent stage distance");
+    }
+
+    @Test
+    void reusesTagPushConfigurationUntilItsEventOrGitEvidenceChanges() throws Exception {
+        initialize("main");
+        annotate("v1.2.0-rc.0");
+        annotate("v1.2.0");
+        String built = head();
+        String tagObject = git("rev-parse", "refs/tags/v1.2.0-rc.0").trim();
+        git("switch", "--detach");
+        ciEnvironment = githubTagPush("v1.2.0-rc.0", built);
+        var runner = cachedVersionRunner("printVersion");
+        assertCachedOutput(runner, "Configuration cache entry stored.", "1.2.0");
+        assertCachedOutput(runner, "Reusing configuration cache.", "1.2.0");
+
+        var validEnvironment = runner.getEnvironment();
+        var environment = new HashMap<>(validEnvironment);
+        environment.remove("GITHUB_SHA");
+        assertCacheRejected(runner.withEnvironment(environment), "GITHUB_SHA must match the full checkout HEAD SHA");
+        environment.put("GITHUB_SHA", tagObject);
+        assertCacheRejected(runner.withEnvironment(environment), "GITHUB_SHA must match the full checkout HEAD SHA");
+        environment.put("GITHUB_SHA", built);
+        environment.put("GITHUB_REF_NAME", "v1.2.0");
+        assertCacheRejected(runner.withEnvironment(environment), "GITHUB_REF_NAME must match the tag in GITHUB_REF");
+        runner.withEnvironment(validEnvironment);
+
+        Files.writeString(projectDirectory.resolve("notes.txt"), "untracked change");
+        assertCachedOutput(runner, "Configuration cache entry stored.", "1.2.0-dev.uncommitted+" + built);
+        git("tag", "-d", "v1.2.0-rc.0");
+        assertCacheRejected(runner, "GITHUB_REF must name a direct annotated release tag that peels to HEAD");
+    }
+
+    @Test
     void keepsGitOnlyCalculationWithoutASignatureOrWithCiOff() throws Exception {
         initialize("main");
         String built = head();
@@ -650,7 +765,7 @@ class ProjectVersionConventionPluginFunctionalTest {
         "GITHUB_EVENT_NAME |           | Other GitHub events are unsupported",
         "GITHUB_EVENT_NAME | pull_request_target | Other GitHub events are unsupported",
         "GITHUB_REF       |             | GITHUB_REF=refs/heads/<branch>",
-        "GITHUB_REF       | refs/tags/v1.2.3 | GITHUB_REF=refs/heads/<branch>",
+        "GITHUB_REF       | refs/notes/build | GITHUB_REF=refs/heads/<branch>",
         "GITHUB_REF       | refs/heads/../main | GITHUB_REF must name a literal branch",
         "GITHUB_REF_NAME  |             | GITHUB_REF_NAME must match",
         "GITHUB_REF_NAME  | feature/another | GITHUB_REF_NAME must match",
@@ -2735,6 +2850,11 @@ class ProjectVersionConventionPluginFunctionalTest {
     private Map<String, String> githubPush(String branch, String sha) {
         return Map.of("GITHUB_ACTIONS", "true", "GITHUB_EVENT_NAME", "push",
             "GITHUB_REF", "refs/heads/" + branch, "GITHUB_REF_NAME", branch, "GITHUB_SHA", sha);
+    }
+
+    private Map<String, String> githubTagPush(String tag, String sha) {
+        return Map.of("GITHUB_ACTIONS", "true", "GITHUB_EVENT_NAME", "push",
+            "GITHUB_REF", "refs/tags/" + tag, "GITHUB_REF_NAME", tag, "GITHUB_SHA", sha);
     }
 
     private Map<String, String> githubPullRequest(String id, String target, String sourceBranch, String eventMergeSha) {

@@ -13,6 +13,7 @@ import java.util.List;
 final class Git {
 
     static final String HEADS = "refs/heads/";
+    static final String TAGS = "refs/tags/";
 
     private Git() {
     }

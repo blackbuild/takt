@@ -200,9 +200,9 @@ reports `1.5.0-dev.1+SHA`.
 uses Git-only mode. Set `takt.version.ci=github` to require GitHub context or `takt.version.ci=off` to use
 Git-only mode regardless of the environment.
 
-For `GITHUB_EVENT_NAME=push`, the reader requires `GITHUB_REF=refs/heads/<branch>`. Its branch must
-match `GITHUB_REF_NAME`, any named checkout and any supplied `referenceBranch`. `GITHUB_SHA` must match
-the full actual HEAD SHA.
+For `GITHUB_EVENT_NAME=push`, `GITHUB_SHA` must match the full checkout HEAD commit SHA. A branch push
+uses `GITHUB_REF=refs/heads/<branch>`. Its branch must match `GITHUB_REF_NAME`, any named checkout and
+any supplied `referenceBranch`.
 
 A detached checkout needs a direct local tracking ref `refs/remotes/<remote>/<branch>` whose first-parent
 history contains HEAD. When the event branch has matching tracking refs, they must agree on one tip.
@@ -213,6 +213,14 @@ Feature inheritance can use direct primary and maintenance refs under `refs/head
 `refs/remotes/`. For those lifecycle lines, local and matching tracking refs must agree on their tip.
 Symbolic aliases provide no evidence. Takt reads refs already present in the checkout. The adapter
 supplies the required refs, complete history and lifecycle tags.
+
+A tag push uses `GITHUB_REF=refs/tags/<tag>`. Takt requires a direct local annotated release tag of that
+name that peels to HEAD. If `GITHUB_REF_NAME` is present, it must match the tag name. A detached checkout
+can build with just the history and tags. When several eligible release tags point to HEAD, the ordinary
+exact-tag precedence selects the version. For example, a push of `v1.2.0-rc.0` reports `1.2.0` once
+`v1.2.0` is also present at HEAD. A named checkout still applies its own lifecycle validation, and the
+usual dirty marking applies. The GitHub reader rejects `referenceBranch`, `canRelease`, and
+`versionPolicy.buildFinal` for tag pushes.
 
 For `GITHUB_EVENT_NAME=pull_request`, the reader requires `GITHUB_REF=refs/pull/<id>/merge` with a positive
 decimal ID without leading zeros, literal branch names in `GITHUB_BASE_REF` and `GITHUB_HEAD_REF`, and the
@@ -240,7 +248,7 @@ a valid release tag. A dirty checkout adds `.uncommitted` before `+`. Tag valida
 and detached checkouts. A maintenance target applies its release-line rules to tags on the checkout. A
 primary target validates tag transitions without assuming those tags belong to a particular line.
 Both `canRelease` and `versionPolicy.buildFinal` reject pull request builds before selecting a
-release version. Tag pushes, feature-branch PR targets and other GitHub event types are unsupported.
+release version. Feature-branch PR targets and other GitHub event types are unsupported.
 
 ### Dirty checkouts
 
