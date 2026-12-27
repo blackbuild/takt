@@ -213,24 +213,29 @@ Feature inheritance can use direct primary and maintenance refs under `refs/head
 Symbolic aliases provide no evidence. Takt reads refs already present in the checkout. The adapter
 supplies the required refs, complete history and lifecycle tags.
 
-For `GITHUB_EVENT_NAME=pull_request`, use the [GitHub merge checkout](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request).
-The reader requires `GITHUB_REF=refs/pull/<id>/merge` with a positive decimal ID without leading zeros,
-literal branch names in `GITHUB_BASE_REF` and `GITHUB_HEAD_REF`, and `GITHUB_SHA` equal to the full actual
-HEAD SHA. HEAD must have exactly two parents.
+For `GITHUB_EVENT_NAME=pull_request`, the reader requires `GITHUB_REF=refs/pull/<id>/merge` with a positive
+decimal ID without leading zeros, literal branch names in `GITHUB_BASE_REF` and `GITHUB_HEAD_REF`, and the
+full event merge SHA in `GITHUB_SHA`.
 
 The target in `GITHUB_BASE_REF` must be the configured primary branch or a maintenance branch. Any supplied
 `referenceBranch` must match the target. At least one direct target tracking ref must be present in the
-checkout, and any direct refs for the target must agree on their tip. The merge's first parent must be on
-the first-parent history of that tip. The lifecycle core comes from the tested parent, even if the target
-tracking ref has advanced.
+checkout, and any direct refs for the target must agree on their tip.
+
+- For the default GitHub merge checkout, leave `TAKT_GITHUB_PR_HEAD_SHA` unset. HEAD must match `GITHUB_SHA`
+  and have exactly two parents. The merge's first parent must be on the target tip's first-parent history.
+  The lifecycle core comes from the tested parent, even if the target tracking ref has advanced.
+- When a workflow deliberately checks out the pull request source, set the environment variable
+  `TAKT_GITHUB_PR_HEAD_SHA` to `${{ github.event.pull_request.head.sha }}`. It must equal the full actual
+  HEAD SHA and differ from `GITHUB_SHA`. The event merge object may be absent from the checkout.
+  Git must report exactly one merge base between HEAD and the target tip, and it must be on both
+  first-parent histories. The lifecycle core comes from the target line at that fork.
 
 The root and subprojects use `<core>-dev.pr.<id>+<full HEAD SHA>`, including on a named checkout or at
 a valid release tag. A dirty checkout adds `.uncommitted` before `+`. Tag validation is the same on named
-and detached checkouts. A maintenance target applies its release-line rules to tags on the merge. A
+and detached checkouts. A maintenance target applies its release-line rules to tags on the checkout. A
 primary target validates tag transitions without assuming those tags belong to a particular line.
 Both `canRelease` and `versionPolicy.buildFinal` reject pull request builds before selecting a
-release version. Tag pushes, source-head PR checkouts, feature-branch PR targets and other GitHub event
-types are unsupported.
+release version. Tag pushes, feature-branch PR targets and other GitHub event types are unsupported.
 
 ### Dirty checkouts
 

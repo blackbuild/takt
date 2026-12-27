@@ -19,13 +19,16 @@ import static com.blackbuild.takt.version.VersionHistory.isLine;
 final class CiBuildContext {
 
     private static final String MODE_PROPERTY = "takt.version.ci";
+    private static final String PR_HEAD_ENV = "TAKT_GITHUB_PR_HEAD_SHA";
     private static final String REMOTES = "refs/remotes/";
+    private static final Pattern OBJECT_ID = Pattern.compile("[0-9a-f]*[1-9a-f][0-9a-f]*");
     private static final Pattern PULL_REQUEST_MERGE_REF = Pattern.compile("refs/pull/([1-9][0-9]*)/merge");
 
     private CiBuildContext() {
     }
 
-    static BuildContext resolve(Project project, String head, String primary, boolean exactTag) {
+    static BuildContext resolve(Project project, String head, List<String> checkoutHistory, String primary,
+                                boolean exactTag) {
         ProviderFactory providers = project.getProviders();
         String mode = providers.gradleProperty(MODE_PROPERTY).getOrElse("auto");
         switch (mode) {
@@ -43,11 +46,11 @@ final class CiBuildContext {
                 throw new GradleException(MODE_PROPERTY + " must be off, auto, or github.");
         }
 
-        return resolveGitHub(project, providers, head, primary, exactTag);
+        return resolveGitHub(project, providers, head, checkoutHistory, primary, exactTag);
     }
 
-    private static BuildContext resolveGitHub(Project project, ProviderFactory providers, String head, String primary,
-                                              boolean exactTag) {
+    private static BuildContext resolveGitHub(Project project, ProviderFactory providers, String head,
+                                             List<String> checkoutHistory, String primary, boolean exactTag) {
         String event = environment(providers, "GITHUB_EVENT_NAME");
         boolean pullRequest = "pull_request".equals(event);
         if (!pullRequest && !"push".equals(event)) {
@@ -70,7 +73,11 @@ final class CiBuildContext {
         } else {
             branch = pushBranch(project, providers, ref);
         }
-        if (!head.equals(environment(providers, "GITHUB_SHA"))) {
+        String eventSha = environment(providers, "GITHUB_SHA");
+        String sourceSha = pullRequest ? environment(providers, PR_HEAD_ENV) : null;
+        if (sourceSha != null) {
+            validatePullRequestSourceSha(head, sourceSha, eventSha);
+        } else if (!head.equals(eventSha)) {
             throw invalid("GITHUB_SHA must match the full checkout HEAD SHA.");
         }
 
@@ -115,21 +122,24 @@ final class CiBuildContext {
             }
         }
 
-        BuildContext.PullRequestMerge merge = null;
+        BuildContext.PullRequest request = null;
         if (pullRequest) {
             if (!hasTracking) {
                 throw invalid("no direct remote-tracking ref for branch '" + branch + "'.");
             }
             Git.Ref line = refs.get(branch);
             var trackingHistory = gitLines(project, "rev-list", "--first-parent", line.tip());
-            merge = validatePullRequestMerge(project, head, branch, requestId, trackingHistory);
+            List<String> targetHistory = sourceSha == null
+                ? pullRequestMergeTarget(project, head, branch, trackingHistory)
+                : pullRequestSourceTarget(project, head, branch, checkoutHistory, trackingHistory);
+            request = new BuildContext.PullRequest(requestId, targetHistory);
         } else {
             validatePushRefs(project, head, branch, physical, localEventBranch, refs);
         }
         if (needsFork && !refs.containsKey(primary)) {
             throw invalid("no direct lifecycle ref for primary branch '" + primary + "'.");
         }
-        return new BuildContext(head, physical, branch, refs, merge);
+        return new BuildContext(head, physical, branch, refs, request);
     }
 
     private static void validatePushRefs(Project project, String head, String branch, String physical,
@@ -154,8 +164,8 @@ final class CiBuildContext {
         }
     }
 
-    private static BuildContext.PullRequestMerge validatePullRequestMerge(Project project, String head, String branch,
-                                                                           String requestId, List<String> trackingHistory) {
+    private static List<String> pullRequestMergeTarget(Project project, String head, String branch,
+                                                       List<String> trackingHistory) {
         String[] commitAndParents = git(project, "rev-list", "--parents", "--max-count=1", head).split(" ");
         if (commitAndParents.length != 3) {
             throw invalid("pull_request checkout HEAD must be a merge commit with exactly two parents.");
@@ -165,7 +175,34 @@ final class CiBuildContext {
             throw invalid("the merge's first parent is not on the first-parent history of the tracking ref "
                 + "for target '" + branch + "'.");
         }
-        return new BuildContext.PullRequestMerge(requestId, trackingHistory.subList(testedTargetIndex, trackingHistory.size()));
+        return trackingHistory.subList(testedTargetIndex, trackingHistory.size());
+    }
+
+    private static void validatePullRequestSourceSha(String head, String sourceSha, String eventSha) {
+        if (!head.equals(sourceSha)) {
+            throw invalid(PR_HEAD_ENV + " must match the full checkout HEAD SHA.");
+        }
+        if (eventSha == null || eventSha.length() != head.length() || !OBJECT_ID.matcher(eventSha).matches()) {
+            throw invalid("GITHUB_SHA must be a full pull_request event merge SHA.");
+        }
+        if (eventSha.equals(sourceSha)) {
+            throw invalid(PR_HEAD_ENV + " must differ from the pull_request event merge SHA in GITHUB_SHA.");
+        }
+    }
+
+    private static List<String> pullRequestSourceTarget(Project project, String head, String branch,
+                                                        List<String> checkoutHistory, List<String> trackingHistory) {
+        List<String> forks = Git.mergeBases(project, trackingHistory.get(0), head);
+        if (forks.size() != 1) {
+            throw invalid("pull_request source and target '" + branch + "' must have exactly one merge base.");
+        }
+        String fork = forks.get(0);
+        int targetIndex = trackingHistory.indexOf(fork);
+        if (targetIndex < 0 || !checkoutHistory.contains(fork)) {
+            throw invalid("the merge base must be on the first-parent histories of both the pull_request source "
+                + "and target '" + branch + "'.");
+        }
+        return trackingHistory.subList(targetIndex, trackingHistory.size());
     }
 
     private static String pushBranch(Project project, ProviderFactory providers, String ref) {

@@ -67,12 +67,12 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
         List<VersionHistory.GitTag> tags = observeTags(project);
         VersionHistory history = new VersionHistory(path, tags, primaryBranch);
         boolean tagged = history.hasExactRelease();
-        BuildContext ciContext = CiBuildContext.resolve(project, head, primaryBranch, tagged);
-        var pullRequest = ciContext == null ? null : ciContext.pullRequestMerge();
+        BuildContext ciContext = CiBuildContext.resolve(project, head, path, primaryBranch, tagged);
+        var pullRequest = ciContext == null ? null : ciContext.pullRequest();
         String branch = ciContext == null ? checkoutBranch(project, head, tagged) : ciContext.logicalBranch();
         String cleanVersion;
         if (pullRequest != null) {
-            var targetHistory = new VersionHistory(pullRequest.testedTargetHistory(), tags, primaryBranch);
+            var targetHistory = new VersionHistory(pullRequest.targetHistory(), tags, primaryBranch);
             String core = history.pullRequestCore(targetHistory, branch);
             cleanVersion = core + "-dev.pr." + pullRequest.id() + "+" + head;
         } else if (branch == null || isLine(branch, primaryBranch)) {
@@ -221,16 +221,17 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
                 throw new GradleException("Expected commit must match the full HEAD SHA " + head
                     + ". Check out the intended commit and supply its full SHA.");
             }
+            List<String> path = gitLines(project, "rev-list", "--first-parent", head);
             if (ciContext != null) {
                 if (!head.equals(ciContext.head()) || !checkedOutLine.equals(ciContext.physicalBranch())) {
                     throw checkoutChanged();
                 }
-                CiBuildContext.resolve(project, head, primaryBranch, false);
+                CiBuildContext.resolve(project, head, path, primaryBranch, false);
             }
             if (!project.getProviders().gradleProperty("version.stage").getOrElse("final").equals("final")) {
                 throw new GradleException("Final selection requires canRelease final. Remove version.stage or set it to final.");
             }
-            var history = new VersionHistory(gitLines(project, "rev-list", "--first-parent", head), observeTags(project), primaryBranch);
+            var history = new VersionHistory(path, observeTags(project), primaryBranch);
             var requireRc = rcPolicy(policy, line, primaryBranch);
             String exact = history.releaseProposal(line, "final")
                 .checkedVersion(requireRc::get, worktreeDirty(project)::get);
@@ -250,7 +251,7 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
     }
 
     private void requireOrdinaryReleaseContext(BuildContext context) {
-        if (context != null && context.pullRequestMerge() != null) {
+        if (context != null && context.pullRequest() != null) {
             throw new GradleException("Pull request builds are development-only.");
         }
     }
@@ -305,7 +306,7 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
                 continue;
             }
             String revision = ciContext == null ? HEADS + line : ciContext.refs().get(line).tip();
-            for (String mergeBase : mergeBases(project, revision, head)) {
+            for (String mergeBase : Git.mergeBases(project, revision, head)) {
                 int distance = firstParentPath.indexOf(mergeBase);
                 if (distance >= 0) {
                     candidates.add(new ForkPoint(line, distance));
@@ -382,19 +383,6 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
         if (reference != null && !reference.equals(branch)) {
             throw new GradleException("referenceBranch '" + reference + "' conflicts with checked-out branch '" + branch + "'.");
         }
-    }
-
-    private List<String> mergeBases(Project project, String revision, String head) {
-        ExecOutput output = tryGit(project, "merge-base", "--all", revision, head);
-        int exitCode = output.getResult().get().getExitValue();
-        String standardOutput = output.getStandardOutput().getAsText().get().trim();
-        if (exitCode == 1 && standardOutput.isEmpty()) {
-            return List.of();
-        }
-        if (exitCode != 0) {
-            throw new GradleException("Git merge-base failed while resolving a lifecycle fork.");
-        }
-        return standardOutput.isEmpty() ? List.of() : standardOutput.lines().toList();
     }
 
     private record ForkPoint(String line, int distance) {

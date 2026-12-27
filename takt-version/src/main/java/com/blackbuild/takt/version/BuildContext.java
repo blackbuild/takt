@@ -6,14 +6,14 @@ import java.util.List;
 import java.util.Map;
 
 record BuildContext(String head, String physicalBranch, String logicalBranch, Map<String, Git.Ref> refs,
-                    PullRequestMerge pullRequestMerge) {
+                    PullRequest pullRequest) {
     BuildContext {
         refs = Map.copyOf(refs);
     }
 
-    record PullRequestMerge(String id, List<String> testedTargetHistory) {
-        PullRequestMerge {
-            testedTargetHistory = List.copyOf(testedTargetHistory);
+    record PullRequest(String id, List<String> targetHistory) {
+        PullRequest {
+            targetHistory = List.copyOf(targetHistory);
         }
     }
 }
