@@ -230,6 +230,8 @@ Any supplied `referenceBranch` must match the target in `GITHUB_BASE_REF`. At le
 ref must be present for that target, such as `refs/remotes/origin/<target>` from a full Actions checkout.
 All direct target tracking refs must agree on their tip. A direct local target branch is
 compatible when its tip is on that tracking tip's first-parent history.
+For feature targets, use tracking refs outside the `refs/remotes/pull/<id>/head` and
+`refs/remotes/pull/<id>/merge` paths reserved by the GitHub checkout.
 
 - For the default GitHub merge checkout, leave `TAKT_GITHUB_PR_HEAD_SHA` unset. HEAD must match `GITHUB_SHA`
   and have exactly two parents. The merge's first parent must be on the target tip's first-parent history.
