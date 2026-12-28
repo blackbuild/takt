@@ -385,7 +385,8 @@ The same committed fixture checks the nested Gradle version, its JVM major versi
 See the [contributor testing guide](agents/testing.md) for the module verification commands.
 The POSIX TestKit audit rejects every Git invocation outside the approved argument forms for
 `rev-parse`, `rev-list`, `for-each-ref`, `symbolic-ref`, `show-ref`, `merge-base`, and
-`status` with optional locks and the filesystem monitor disabled. The convention disables Git lazy fetching
+`status` with optional locks and the filesystem monitor disabled. A clean timestamp query can also run
+`show -s --no-notes --no-show-signature --format=%ct <full SHA> --`. The convention disables Git lazy fetching
 and allows zero Git transport protocols. Fixtures verify a silent loopback origin, unchanged Git
 and source files, and no fixture credential exposure in output, the Git audit, or fixture files.
 The fixture compares evaluated models with and without the convention. It verifies that the

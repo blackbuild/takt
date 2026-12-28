@@ -50,6 +50,9 @@ allow_git() {
           { [ "$#" -eq 4 ] && [ "$3" = --no-recurse ] && [ "$4" = HEAD ]; }; } ;;
     show-ref)
       [ "$#" -eq 5 ] && [ "$2" = --verify ] && [ "$3" = --quiet ] && [ "$4" = -- ] && branch_ref "$5" ;;
+    show)
+      [ "$#" -eq 7 ] && [ "$2" = -s ] && [ "$3" = --no-notes ] && [ "$4" = --no-show-signature ] &&
+        [ "$5" = '--format=%ct' ] && full_object_id "$6" && [ "$7" = -- ] ;;
     check-ref-format)
       [ "$#" -eq 2 ] && case "$2" in refs/heads/*) return 0 ;; *) return 1 ;; esac ;;
     merge-base)
@@ -77,4 +80,7 @@ if [ "$GIT_NO_LAZY_FETCH" != 1 ] || ! allow_git "$@"; then
   exit 64
 fi
 printf '%s\n' "$*" >> "$VERSION_FIXTURE_GIT_CALLS"
+if [ "$1" = show ] && [ "$VERSION_FIXTURE_FAIL_COMMITTER_TIME" = 1 ]; then
+  exit 65
+fi
 exec git "$@"

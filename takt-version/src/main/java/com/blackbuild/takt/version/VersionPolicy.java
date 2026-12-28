@@ -4,11 +4,24 @@ package com.blackbuild.takt.version;
 
 import org.gradle.api.GradleException;
 import org.gradle.api.provider.Property;
+import org.gradle.api.provider.Provider;
+
+import java.time.Instant;
 
 public abstract class VersionPolicy {
 
     FinalBuild finalBuild;
+    private Provider<Instant> timestampProvider;
     private boolean finalSelected;
+
+    /** Returns the build-wide, second-precision timestamp for the admitted checkout. */
+    public Provider<Instant> getBuildTimestamp() {
+        return timestampProvider;
+    }
+
+    void initializeBuildTimestamp(Provider<Instant> timestamp) {
+        timestampProvider = timestamp;
+    }
 
     /** Selects the final version for the expected checkout after a fresh local final preflight. */
     public void buildFinal(String commit, String line, String version) {
