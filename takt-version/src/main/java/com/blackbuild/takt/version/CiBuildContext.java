@@ -24,6 +24,7 @@ final class CiBuildContext {
     private static final String REMOTES = "refs/remotes/";
     private static final Pattern OBJECT_ID = Pattern.compile("[0-9a-f]*[1-9a-f][0-9a-f]*");
     private static final Pattern PULL_REQUEST_MERGE_REF = Pattern.compile("refs/pull/([1-9][0-9]*)/merge");
+    private static final Pattern CHECKOUT_PR_REF = Pattern.compile("refs/remotes/pull/[1-9][0-9]*/(head|merge)");
 
     private CiBuildContext() {
     }
@@ -74,9 +75,6 @@ final class CiBuildContext {
             requestId = mergeRef.group(1);
             branch = literalPullRequestBranch(project, providers, "GITHUB_BASE_REF");
             sourceBranch = literalPullRequestBranch(project, providers, "GITHUB_HEAD_REF");
-            if (!isLine(branch, primary)) {
-                throw invalid("pull_request target '" + branch + "' must be the primary branch or a maintenance branch.");
-            }
         } else {
             branch = pushBranch(project, providers, ref);
         }
@@ -97,14 +95,14 @@ final class CiBuildContext {
             throw invalid("referenceBranch must match the GitHub " + branchType + " '" + branch + "'.");
         }
 
-        boolean needsFork = !pullRequest && !history.hasExactRelease() && !isLine(branch, primary);
+        boolean needsFork = !isLine(branch, primary) && (pullRequest || !history.hasExactRelease());
         var refs = new HashMap<String, Git.Ref>();
         Git.Ref localEventBranch = null;
         for (Git.Ref candidate : Git.refs(project, HEADS, REMOTES)) {
             String name = candidate.name();
             boolean local = name.startsWith(HEADS);
             int branchStart = local ? HEADS.length() : name.indexOf('/', REMOTES.length()) + 1;
-            if (branchStart == 0 || candidate.symbolic()) {
+            if (branchStart == 0 || candidate.symbolic() || (pullRequest && CHECKOUT_PR_REF.matcher(name).matches())) {
                 continue;
             }
             String line = name.substring(branchStart);
@@ -138,17 +136,68 @@ final class CiBuildContext {
             if (localEventBranch != null && !trackingHistory.contains(localEventBranch.tip())) {
                 throw invalid("local branch '" + branch + "' is not on the first-parent history of the tracking ref.");
             }
-            List<String> targetHistory = sourceSha == null
-                ? pullRequestMergeTarget(project, head, branch, trackingHistory)
-                : pullRequestSourceTarget(project, head, branch, checkoutHistory, trackingHistory);
-            request = new BuildContext.PullRequest(requestId, targetHistory);
+            TestedTarget target = sourceSha == null
+                ? pullRequestMergeTarget(project, head, branch, trackingHistory, needsFork)
+                : new TestedTarget(pullRequestSourceTarget(project, head, branch, checkoutHistory, trackingHistory), false);
+            if (needsFork) {
+                requirePrimaryRef(refs, primary);
+                request = featurePullRequest(requestId, project, branch, target, refs, primary);
+            } else {
+                request = new BuildContext.PullRequest(requestId, branch, target.history());
+            }
         } else {
             validatePushRefs(project, head, branch, physical, localEventBranch, refs);
-        }
-        if (needsFork && !refs.containsKey(primary)) {
-            throw invalid("no direct lifecycle ref for primary branch '" + primary + "'.");
+            if (needsFork) {
+                requirePrimaryRef(refs, primary);
+            }
         }
         return new BuildContext(head, physical, branch, refs, request);
+    }
+
+    private static void requirePrimaryRef(Map<String, Git.Ref> refs, String primary) {
+        if (!refs.containsKey(primary)) {
+            throw invalid("no direct lifecycle ref for primary branch '" + primary + "'.");
+        }
+    }
+
+    private static BuildContext.PullRequest featurePullRequest(String id, Project project, String branch,
+                                                              TestedTarget target, Map<String, Git.Ref> refs,
+                                                              String primary) {
+        List<String> targetHistory = target.history();
+        var targetPositions = new HashMap<String, Integer>();
+        for (int position = 0; position < targetHistory.size(); position++) {
+            targetPositions.put(targetHistory.get(position), position);
+        }
+        int nearest = targetHistory.size();
+        String lifecycle = null;
+        boolean ambiguous = false;
+        for (var entry : refs.entrySet()) {
+            if (!isLine(entry.getKey(), primary)) {
+                continue;
+            }
+            for (String commit : gitLines(project, "rev-list", "--first-parent", entry.getValue().tip())) {
+                Integer position = targetPositions.get(commit);
+                if (position == null) {
+                    continue;
+                }
+                if (position < nearest) {
+                    nearest = position;
+                    lifecycle = entry.getKey();
+                    ambiguous = false;
+                } else if (position == nearest) {
+                    ambiguous = true;
+                }
+                break;
+            }
+        }
+        if (lifecycle == null || ambiguous) {
+            throw invalid("pull_request target '" + branch + "' must have a unique nearest first-parent lifecycle fork.");
+        }
+        if (target.cumulative() && nearest != 0) {
+            throw invalid("the cumulative merge's tested lifecycle revision must be on the first-parent history "
+                + "of that lifecycle branch for target '" + branch + "'.");
+        }
+        return new BuildContext.PullRequest(id, lifecycle, targetHistory.subList(nearest, targetHistory.size()));
     }
 
     private static BuildContext resolveTagPush(Project project, ProviderFactory providers, String head,
@@ -194,18 +243,30 @@ final class CiBuildContext {
         }
     }
 
-    private static List<String> pullRequestMergeTarget(Project project, String head, String branch,
-                                                       List<String> trackingHistory) {
+    private static TestedTarget pullRequestMergeTarget(Project project, String head, String branch,
+                                                       List<String> trackingHistory, boolean featureTarget) {
         String[] commitAndParents = git(project, "rev-list", "--parents", "--max-count=1", head).split(" ");
         if (commitAndParents.length != 3) {
             throw invalid("pull_request checkout HEAD must be a merge commit with exactly two parents.");
         }
         int testedTargetIndex = trackingHistory.indexOf(commitAndParents[1]);
-        if (testedTargetIndex < 0) {
-            throw invalid("the merge's first parent is not on the first-parent history of the tracking ref "
-                + "for target '" + branch + "'.");
+        if (testedTargetIndex >= 0) {
+            return new TestedTarget(trackingHistory.subList(testedTargetIndex, trackingHistory.size()), false);
         }
-        return trackingHistory.subList(testedTargetIndex, trackingHistory.size());
+        if (featureTarget) {
+            // A cumulative event can test the preceding PR's merge as its first parent.
+            String[] predecessor = git(project, "rev-list", "--parents", "--max-count=1", commitAndParents[1]).split(" ");
+            String targetTip = trackingHistory.get(0);
+            if (predecessor.length == 3 && predecessor[2].equals(targetTip)
+                && gitLines(project, "rev-list", "--first-parent", commitAndParents[2]).contains(targetTip)) {
+                return new TestedTarget(gitLines(project, "rev-list", "--first-parent", predecessor[1]), true);
+            }
+        }
+        String requirement = featureTarget
+            ? " and the cumulative merge does not bind the exact target tip to the tested predecessor."
+            : ".";
+        throw invalid("the merge's first parent is not on the first-parent history of the tracking ref "
+            + "for target '" + branch + "'" + requirement);
     }
 
     private static void validatePullRequestSourceSha(String head, String sourceSha, String eventSha) {
@@ -264,4 +325,6 @@ final class CiBuildContext {
     private static GradleException invalid(String message) {
         return new GradleException("GitHub build context: " + message);
     }
+
+    private record TestedTarget(List<String> history, boolean cumulative) {}
 }

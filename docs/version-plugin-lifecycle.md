@@ -226,14 +226,22 @@ For `GITHUB_EVENT_NAME=pull_request`, the reader requires `GITHUB_REF=refs/pull/
 decimal ID without leading zeros, literal branch names in `GITHUB_BASE_REF` and `GITHUB_HEAD_REF`, and the
 full event merge SHA in `GITHUB_SHA`.
 
-The target in `GITHUB_BASE_REF` must be the configured primary branch or a maintenance branch. Any supplied
-`referenceBranch` must match the target. At least one direct target tracking ref must be present in the
-checkout. All direct target tracking refs must agree on their tip. A direct local target branch is
+Any supplied `referenceBranch` must match the target in `GITHUB_BASE_REF`. At least one direct branch tracking
+ref must be present for that target, such as `refs/remotes/origin/<target>` from a full Actions checkout.
+All direct target tracking refs must agree on their tip. A direct local target branch is
 compatible when its tip is on that tracking tip's first-parent history.
 
 - For the default GitHub merge checkout, leave `TAKT_GITHUB_PR_HEAD_SHA` unset. HEAD must match `GITHUB_SHA`
   and have exactly two parents. The merge's first parent must be on the target tip's first-parent history.
   The lifecycle core comes from the tested parent, even if the target tracking ref has advanced.
+- A feature-target event can also have the preceding PR's synthetic test merge as its first parent.
+  For this cumulative checkout, the preceding merge must have two parents. Its second parent must
+  equal the agreed target tracking tip and appear on the upper source's first-parent history.
+  Its first parent must be a revision on the first-parent history of a uniquely identified lifecycle line.
+  That revision supplies the core. If the feature target has moved since GitHub tested the stack, the
+  cumulative checkout fails when the exact target tip can no longer be verified. See the [Stack #48
+  cumulative example](https://github.com/blackbuild/takt/actions/runs/52028661746) and the [direct
+  example](https://github.com/blackbuild/takt/actions/runs/52030076404).
 - When a workflow deliberately checks out the pull request source, set the environment variable
   `TAKT_GITHUB_PR_HEAD_SHA` to `${{ github.event.pull_request.head.sha }}`. It must equal the full actual
   HEAD SHA and differ from `GITHUB_SHA`. The event merge object may be absent from the checkout.
@@ -243,12 +251,19 @@ compatible when its tip is on that tracking tip's first-parent history.
   Git must report exactly one merge base between HEAD and the target tip, and it must be on both
   first-parent histories. The lifecycle core comes from the target line at that fork.
 
+For a direct feature-target merge or a deliberate feature-target source checkout, Takt finds the closest
+commit on the proven target path shared with the first-parent path of a primary or maintenance line.
+The search starts at the tested target parent for a merge and at the source/target fork for a source checkout.
+The configured primary ref is required. Direct local and tracking lifecycle refs with the same branch name
+must agree. Missing or equally close lifecycle forks fail configuration. The core comes from that lifecycle
+commit, so newer tags on the line and tags on the source do not set the PR core.
+
 The root and subprojects use `<core>-dev.pr.<id>+<full HEAD SHA>`, including on a named checkout or at
 a valid release tag. A dirty checkout adds `.uncommitted` before `+`. Tag validation is the same on named
 and detached checkouts. A maintenance target applies its release-line rules to tags on the checkout. A
 primary target validates tag transitions without assuming those tags belong to a particular line.
 Both `canRelease` and `versionPolicy.buildFinal` reject pull request builds before selecting a
-release version. Feature-branch PR targets and other GitHub event types are unsupported.
+release version. The GitHub CI reader supports only push and pull request events.
 
 ### Dirty checkouts
 
