@@ -436,7 +436,8 @@ class ProjectVersionConventionPluginFunctionalTest {
         git("commit", "--allow-empty", "-m", "Advance the target after testing");
         git("update-ref", "refs/remotes/origin/feature/base", head());
         git("switch", "-c", "ci/merge", built);
-        ciEnvironment = githubPullRequest("42", "feature/base", "feature/top", built);
+        ciEnvironment = new HashMap<>(githubPullRequest("42", "feature/base", "feature/top", built));
+        ciEnvironment.put("GITHUB_EVENT_PATH", "unused-relative-payload.json");
 
         assertVersion(core + "-dev.pr.42+" + built, "-PreferenceBranch=feature/base");
         assertPreflightFailure("Pull request builds are development-only");
@@ -479,6 +480,7 @@ class ProjectVersionConventionPluginFunctionalTest {
         // A release tag on the source must not become the inherited core.
         annotate(line.equals("main") ? "v2.1.0" : "v1.2.5");
         ciEnvironment = githubPullRequestSource("42", "feature/base", "feature/top", source);
+        ciEnvironment.put("GITHUB_EVENT_PATH", "unused-relative-payload.json");
         assertVersion(core + "-dev.pr.42+" + source);
         git("switch", "-c", "ci/source");
         assertVersion(core + "-dev.pr.42+" + source);
@@ -500,7 +502,7 @@ class ProjectVersionConventionPluginFunctionalTest {
     }
 
     @Test
-    void rejectsACumulativeMergeWithoutEventTimeTargetEvidence() throws Exception {
+    void versionsACumulativeMergeUsingSeparateTrunkAndTargetEvidence() throws Exception {
         initialize("main", FINAL_BUILD_ADAPTER);
         annotate("v1.2.3");
         git("switch", "-c", "feature/base");
@@ -509,6 +511,7 @@ class ProjectVersionConventionPluginFunctionalTest {
         git("update-ref", "refs/remotes/origin/feature/base", target);
         git("switch", "-c", "feature/top");
         git("commit", "--allow-empty", "-m", "Build the upper stack layer");
+        String source = head();
         git("switch", "main");
         git("commit", "--allow-empty", "-m", "Advance primary before GitHub tests the stack");
         annotate("v2.0.0");
@@ -523,9 +526,63 @@ class ProjectVersionConventionPluginFunctionalTest {
         git("update-ref", "refs/remotes/origin/main", head());
         git("switch", "--detach", built);
         git("branch", "-D", "main", "feature/base", "feature/top");
-        ciEnvironment = githubPullRequest("47", "feature/base", "feature/top", built);
+        ciEnvironment = new HashMap<>(githubPullRequest("47", "main", "feature/top", built));
 
         assertVersionFailure("GitHub build context", "merge's first parent is not on the first-parent history");
+
+        Path payload = toolsDirectory.resolve("github-event.json");
+        String event = """
+            {
+                "number": 47,
+                "pull_request": {
+                    "base": {"ref": "feature/base", "sha": "%s"},
+                    "head": {"ref": "feature/top", "sha": "%s"},
+                    "stack": {"base": {"ref": "main"}}
+                }
+            }
+            """.formatted(target, source);
+        ciEnvironment.put("GITHUB_EVENT_PATH", payload.toString());
+        assertVersionFailure("GITHUB_EVENT_PATH", "must name an absolute path");
+        Files.writeString(payload, event);
+        String version = "2.1.0-dev.pr.47+" + built;
+        var runner = cachedVersionRunner("printVersion");
+        assertCachedOutput(runner, "Configuration cache entry stored.", version);
+        assertCachedOutput(runner, "Reusing configuration cache.", version);
+        assertPreflightFailure("Pull request builds are development-only");
+        assertFinalBuildFailure("Pull request builds are development-only", finalInputs(built, "main", "2.1.0"));
+
+        Files.writeString(payload, event.replace("\"number\": 47", "\"number\": 48"));
+        assertCacheRejected(runner, "event number must match GITHUB_REF");
+        Files.writeString(payload, event.replace("\"ref\": \"main\"", "\"ref\": \"feature/base\""));
+        assertCacheRejected(runner, "stack.base.ref must match GITHUB_BASE_REF");
+        Files.writeString(payload, event.replace("feature/base", "feature/other"));
+        assertCacheRejected(runner, "no direct remote-tracking ref for branch 'feature/other'");
+        Files.writeString(payload, event.replace(source, target));
+        assertCacheRejected(runner, "head.ref and head.sha must match");
+        Files.writeString(payload, event.replace(target, target.substring(0, 12)));
+        assertCacheRejected(runner, "base.sha must be a full Git commit SHA");
+        // The same checkout could be a direct event against this predecessor before the raw target was reset.
+        Files.writeString(payload, event.replace(target, lowerMerge));
+        assertCacheRejected(runner, "base.sha must identify the tested predecessor's second parent");
+        Files.writeString(payload, event.replace("\"number\": 47", "\"number\": 48, \"number\": 47"));
+        assertCacheRejected(runner, "must contain one valid JSON pull_request event object");
+        Files.writeString(payload, event + "garbage");
+        assertCacheRejected(runner, "must contain one valid JSON pull_request event object");
+        Files.writeString(payload, event + "]");
+        assertCacheRejected(runner, "must contain one valid JSON pull_request event object");
+
+        Files.writeString(payload, event);
+        String advanced = git("commit-tree", "HEAD^{tree}", "-p", target, "-m", "Advance the raw target").trim();
+        git("update-ref", "refs/remotes/origin/feature/base", advanced);
+        assertCachedOutput(runner, "Configuration cache entry stored.", version);
+        git("update-ref", "refs/remotes/mirror/feature/base", target);
+        assertCacheRejected(runner, "conflicting ref tips for branch 'feature/base'");
+        git("update-ref", "-d", "refs/remotes/mirror/feature/base");
+        git("update-ref", "refs/remotes/origin/feature/base", lowerMerge);
+        assertCacheRejected(runner, "base.sha must identify the tested predecessor's second parent");
+        git("update-ref", "refs/remotes/origin/feature/base", target);
+        git("update-ref", "refs/remotes/origin/main", testedPrimary + "^");
+        assertCacheRejected(runner, "merge's first parent is not on the first-parent history");
     }
 
     @Test

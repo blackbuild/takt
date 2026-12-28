@@ -24,9 +24,10 @@ then assigns the same version to the root and every subproject during applicatio
 assignment when adopting the plugin.
 
 On GitHub Actions, Takt uses local tracking refs to validate detached branch pushes and pull requests.
-Direct merges and deliberate source checkouts against feature targets require a uniquely proven primary
-or maintenance lifecycle. Tag pushes use the ordinary exact version when the pushed release tag is
-available locally and peels to the event commit at HEAD. Deliberate source checkouts require
+Feature-target PRs require a uniquely proven primary or maintenance lifecycle. Native cumulative
+checkouts also use the existing GitHub event file to verify the immediate target. Tag pushes use
+the ordinary exact version when the pushed release tag is available locally and peels to the event
+commit at HEAD. Deliberate source checkouts require
 `TAKT_GITHUB_PR_HEAD_SHA`. Pull request builds use development versions and cannot select a release
 version. Set `takt.version.ci=off` to select Git-only calculation.
 

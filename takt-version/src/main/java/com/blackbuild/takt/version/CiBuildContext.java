@@ -96,52 +96,16 @@ final class CiBuildContext {
         }
 
         boolean needsFork = !isLine(branch, primary) && (pullRequest || !history.hasExactRelease());
-        var refs = new HashMap<String, Git.Ref>();
-        Git.Ref localEventBranch = null;
-        for (Git.Ref candidate : Git.refs(project, HEADS, REMOTES)) {
-            String name = candidate.name();
-            boolean local = name.startsWith(HEADS);
-            int branchStart = local ? HEADS.length() : name.indexOf('/', REMOTES.length()) + 1;
-            if (branchStart == 0 || candidate.symbolic()) {
-                continue;
-            }
-            String line = name.substring(branchStart);
-            if (!line.equals(branch) && !(needsFork && isLine(line, primary))) {
-                continue;
-            }
-            // Checkout stores the event under refs/remotes/pull independently of branch tracking.
-            if (pullRequest && needsFork && CHECKOUT_PR_REF.matcher(name).matches()) {
-                continue;
-            }
-            if (!candidate.pointsToCommit()) {
-                throw invalid("ref '" + name + "' must point directly to a commit.");
-            }
-            if (local && line.equals(branch)) {
-                // A verified source ref can remain in place when HEAD is detached.
-                boolean sourceRef = line.equals(sourceBranch) && candidate.tip().equals(sourceSha);
-                if (!sourceRef) {
-                    localEventBranch = candidate;
-                }
-                continue;
-            }
-            Git.Ref previous = refs.putIfAbsent(line, candidate);
-            if (previous != null && !previous.tip().equals(candidate.tip())) {
-                throw invalid("conflicting ref tips for branch '" + line + "'.");
-            }
-        }
-
+        var candidates = Git.refs(project, HEADS, REMOTES);
+        var selection = selectRefs(candidates, branch, needsFork ? primary : null, pullRequest && needsFork);
+        var refs = selection.refs();
         BuildContext.PullRequest request = null;
         if (pullRequest) {
-            Git.Ref tracking = refs.get(branch);
-            if (tracking == null) {
-                throw invalid("no direct remote-tracking ref for branch '" + branch + "'.");
-            }
-            var trackingHistory = gitLines(project, "rev-list", "--first-parent", tracking.tip());
-            if (localEventBranch != null && !trackingHistory.contains(localEventBranch.tip())) {
-                throw invalid("local branch '" + branch + "' is not on the first-parent history of the tracking ref.");
-            }
+            // A verified, same-named source branch may remain after detaching HEAD.
+            String sameNamedSource = branch.equals(sourceBranch) ? sourceSha : null;
+            var trackingHistory = trackingHistory(project, branch, selection, sameNamedSource);
             List<String> targetHistory = sourceSha == null
-                ? pullRequestMergeTarget(project, head, branch, trackingHistory)
+                ? pullRequestMergeTarget(project, requestId, branch, sourceBranch, head, trackingHistory, candidates)
                 : pullRequestSourceTarget(project, head, branch, checkoutHistory, trackingHistory);
             if (needsFork) {
                 requirePrimaryRef(refs, primary);
@@ -150,12 +114,60 @@ final class CiBuildContext {
                 request = new BuildContext.PullRequest(requestId, branch, targetHistory);
             }
         } else {
-            validatePushRefs(project, head, branch, physical, localEventBranch, refs);
+            validatePushRefs(project, head, branch, physical, selection.localBranch(), refs);
             if (needsFork) {
                 requirePrimaryRef(refs, primary);
             }
         }
         return new BuildContext(head, physical, branch, refs, request);
+    }
+
+    private static BranchRefs selectRefs(List<Git.Ref> candidates, String branch, String primary,
+                                         boolean excludeCheckoutRefs) {
+        var refs = new HashMap<String, Git.Ref>();
+        Git.Ref localBranch = null;
+        for (Git.Ref candidate : candidates) {
+            String name = candidate.name();
+            boolean local = name.startsWith(HEADS);
+            int branchStart = local ? HEADS.length() : name.indexOf('/', REMOTES.length()) + 1;
+            if (branchStart == 0 || candidate.symbolic()) {
+                continue;
+            }
+            String line = name.substring(branchStart);
+            if (!line.equals(branch) && !(primary != null && isLine(line, primary))) {
+                continue;
+            }
+            // Checkout stores the event under refs/remotes/pull independently of branch tracking.
+            if (excludeCheckoutRefs && CHECKOUT_PR_REF.matcher(name).matches()) {
+                continue;
+            }
+            if (!candidate.pointsToCommit()) {
+                throw invalid("ref '" + name + "' must point directly to a commit.");
+            }
+            if (local && line.equals(branch)) {
+                localBranch = candidate;
+                continue;
+            }
+            Git.Ref previous = refs.putIfAbsent(line, candidate);
+            if (previous != null && !previous.tip().equals(candidate.tip())) {
+                throw invalid("conflicting ref tips for branch '" + line + "'.");
+            }
+        }
+        return new BranchRefs(refs, localBranch);
+    }
+
+    private static List<String> trackingHistory(Project project, String branch, BranchRefs selection,
+                                                String sameNamedSource) {
+        Git.Ref tracking = selection.refs().get(branch);
+        if (tracking == null) {
+            throw invalid("no direct remote-tracking ref for branch '" + branch + "'.");
+        }
+        var history = gitLines(project, "rev-list", "--first-parent", tracking.tip());
+        var local = selection.localBranch();
+        if (local != null && !local.tip().equals(sameNamedSource) && !history.contains(local.tip())) {
+            throw invalid("local branch '" + branch + "' is not on the first-parent history of the tracking ref.");
+        }
+        return history;
     }
 
     private static void requirePrimaryRef(Map<String, Git.Ref> refs, String primary) {
@@ -242,30 +254,57 @@ final class CiBuildContext {
         }
     }
 
-    private static List<String> pullRequestMergeTarget(Project project, String head, String branch,
-                                                       List<String> trackingHistory) {
-        String[] commitAndParents = git(project, "rev-list", "--parents", "--max-count=1", head).split(" ");
-        if (commitAndParents.length != 3) {
+    private static List<String> pullRequestMergeTarget(Project project, String requestId, String branch,
+                                                       String sourceBranch, String head,
+                                                       List<String> trackingHistory, List<Git.Ref> candidates) {
+        String[] merge = commitAndParents(project, head);
+        if (merge.length != 3) {
             throw invalid("pull_request checkout HEAD must be a merge commit with exactly two parents.");
         }
-        int testedTargetIndex = trackingHistory.indexOf(commitAndParents[1]);
-        if (testedTargetIndex < 0) {
-            throw invalid("the merge's first parent is not on the first-parent history of the tracking ref "
-                + "for target '" + branch + "'.");
+        int testedTargetIndex = trackingHistory.indexOf(merge[1]);
+        if (testedTargetIndex >= 0) {
+            return trackingHistory.subList(testedTargetIndex, trackingHistory.size());
         }
-        return trackingHistory.subList(testedTargetIndex, trackingHistory.size());
+        String[] predecessor = commitAndParents(project, merge[1]);
+        String directDiagnostic = "the merge's first parent is not on the first-parent history of the tracking ref "
+            + "for target '" + branch + "'.";
+        int testedTrunkIndex = predecessor.length == 3 ? trackingHistory.indexOf(predecessor[1]) : -1;
+        if (testedTrunkIndex < 0) {
+            throw invalid(directDiagnostic);
+        }
+        String eventPath = environment(project.getProviders(), GitHubStackEvent.PATH_ENV);
+        if (eventPath == null) {
+            throw invalid(directDiagnostic + " A cumulative checkout requires GITHUB_EVENT_PATH.");
+        }
+        var target = GitHubStackEvent.read(project, eventPath, requestId, branch, sourceBranch, merge[2]);
+        var targetRefs = selectRefs(candidates, target.branch(), null, true);
+        var targetHistory = trackingHistory(project, target.branch(), targetRefs, null);
+        if (!target.sha().equals(predecessor[2]) || !targetHistory.contains(target.sha())
+            || !gitLines(project, "rev-list", "--first-parent", merge[2]).contains(target.sha())) {
+            throw invalid("cumulative pull_request base.sha must identify the tested predecessor's second parent "
+                + "on both the target tracking and upper source first-parent histories.");
+        }
+        return trackingHistory.subList(testedTrunkIndex, trackingHistory.size());
+    }
+
+    private static String[] commitAndParents(Project project, String commit) {
+        return git(project, "rev-list", "--parents", "--max-count=1", commit).split(" ");
     }
 
     private static void validatePullRequestSourceSha(String head, String sourceSha, String eventSha) {
         if (!head.equals(sourceSha)) {
             throw invalid(PR_HEAD_ENV + " must match the full checkout HEAD SHA.");
         }
-        if (eventSha == null || eventSha.length() != head.length() || !OBJECT_ID.matcher(eventSha).matches()) {
+        if (!isFullObjectId(eventSha, head)) {
             throw invalid("GITHUB_SHA must be a full pull_request event merge SHA.");
         }
         if (eventSha.equals(sourceSha)) {
             throw invalid(PR_HEAD_ENV + " must differ from the pull_request event merge SHA in GITHUB_SHA.");
         }
+    }
+
+    static boolean isFullObjectId(String sha, String knownCommit) {
+        return sha != null && sha.length() == knownCommit.length() && OBJECT_ID.matcher(sha).matches();
     }
 
     private static List<String> pullRequestSourceTarget(Project project, String head, String branch,
@@ -312,4 +351,6 @@ final class CiBuildContext {
     private static GradleException invalid(String message) {
         return new GradleException("GitHub build context: " + message);
     }
+
+    private record BranchRefs(Map<String, Git.Ref> refs, Git.Ref localBranch) {}
 }
