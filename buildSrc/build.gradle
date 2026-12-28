@@ -3,3 +3,28 @@
 plugins {
     id "groovy-gradle-plugin"
 }
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    testImplementation(platform("org.junit:junit-bom:5.13.4"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.named("test", Test) {
+    useJUnitPlatform()
+    def suite = layout.projectDirectory.dir("..")
+    def suiteFiles = [".gitignore", "LICENSE", "settings.gradle", "build.gradle", "takt-version/build.gradle",
+        "takt-ide/build.gradle", "buildSrc/build.gradle"]
+    inputs.files(suite.files(suiteFiles), layout.projectDirectory.dir("src/main"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("takt.suiteDirectory", suite.asFile)
+    systemProperty("takt.suiteFiles", suiteFiles.join(","))
+    systemProperty("takt.gradleUserHome", gradle.gradleUserHomeDir)
+    systemProperty("takt.testKitHome", layout.buildDirectory.dir("release-test-kit").get().asFile)
+    def java17 = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    systemProperty("takt.testJava17", java17.get().metadata.installationPath.asFile)
+}
