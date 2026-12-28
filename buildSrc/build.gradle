@@ -17,9 +17,12 @@ dependencies {
 tasks.named("test", Test) {
     useJUnitPlatform()
     def suite = layout.projectDirectory.dir("..")
-    inputs.files(suite.files(".gitignore", "LICENSE", "settings.gradle", "build.gradle", "takt-version/build.gradle",
-        "takt-ide/build.gradle", "buildSrc/build.gradle"), layout.projectDirectory.dir("src/main"))
+    def suiteFiles = [".gitignore", "LICENSE", "settings.gradle", "build.gradle", "takt-version/build.gradle",
+        "takt-ide/build.gradle", "buildSrc/build.gradle"]
+    inputs.files(suite.files(suiteFiles), layout.projectDirectory.dir("src/main"))
         .withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("takt.suiteDirectory", suite.asFile)
+    systemProperty("takt.suiteFiles", suiteFiles.join(","))
     systemProperty("takt.gradleUserHome", gradle.gradleUserHomeDir)
+    systemProperty("takt.testKitHome", layout.buildDirectory.dir("release-test-kit").get().asFile)
 }

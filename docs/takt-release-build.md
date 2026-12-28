@@ -36,17 +36,34 @@ annotate the qualified HEAD with `git tag -a v0.2.0-rc.N -m 'Rehearsal RC'` and 
 Run both verification lanes with Java 17 and 21. The standalone Real-Git TestKit fixtures run with
 `./gradlew --offline -p buildSrc test` after the suite has cached its public build dependencies.
 
-For a signed rehearsal, use a throwaway signing key in a credential-free Gradle home. Run
+For a signed rehearsal, use a passphrase-protected throwaway signing key in a Gradle home without real release credentials. Run
 `publishAllPublicationsToCentralBundleRepository` with the final request, `--offline` and
 `--no-configuration-cache`. Inspect `build/central-repository/<version>/` for two implementation
 coordinates, two marker coordinates, and 12 payloads with detached signatures and checksums. Use the
 ZIP and payload inventory in the [historical runbook](takt-0.1.1-release.md#3-freeze-the-signed-final-payload),
 substituting the rehearsed version.
 
-To exercise the Portal parity gate locally, replace only the Portal task's upload action with a
-local sentinel through a temporary init script. Run each `publishPlugins` task against its staged
-files and verify the sentinel runs. Change one staged byte and verify the parity check fails before
-the sentinel. A Gradle `--dry-run` checks task wiring only.
+For Portal parity, save this init script outside the checkout and pass it with `-I` to each
+`publishPlugins` task using the same final request, signing inputs, `--offline` and
+`--no-configuration-cache`. It replaces Plugin Publish 2.2.1's upload action while retaining the
+parity guard. Verify the sentinel runs. Change one staged byte and verify the guard fails before
+the sentinel, then restore the file. A Gradle `--dry-run` checks task wiring only.
+
+```groovy
+gradle.projectsEvaluated {
+    if (rootProject.name != 'takt') { return }
+    [':takt-version', ':takt-ide'].each { path ->
+        rootProject.project(path).tasks.named('publishPlugins').configure { task ->
+            def actions = task.actions.toList()
+            if (actions*.displayName != ['Execute doFirst {} action', 'Execute executeTask']) {
+                throw new GradleException('Unexpected Portal action layout')
+            }
+            task.setActions([actions.first()])
+            task.doLast { logger.lifecycle("Rehearsal passed Portal parity for ${task.path}") }
+        }
+    }
+}
+```
 
 For a real release, the operator authorizes signing and uses the frozen files for Central and Portal
 delivery. The operator verifies registry resolve-back before creating the annotated final tag on the

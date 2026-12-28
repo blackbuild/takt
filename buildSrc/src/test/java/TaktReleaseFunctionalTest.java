@@ -26,14 +26,10 @@ class TaktReleaseFunctionalTest {
     @TempDir
     Path checkout;
 
-    @TempDir
-    static Path gradleHome;
-
     @BeforeEach
     void createCheckout() throws Exception {
         Path suite = Path.of(System.getProperty("takt.suiteDirectory"));
-        for (String file : List.of(".gitignore", "LICENSE", "settings.gradle", "build.gradle", "takt-version/build.gradle",
-            "takt-ide/build.gradle", "buildSrc/build.gradle")) {
+        for (String file : System.getProperty("takt.suiteFiles").split(",")) {
             copy(suite, Path.of(file));
         }
         try (var files = Files.walk(suite.resolve("buildSrc/src/main"))) {
@@ -82,8 +78,28 @@ class TaktReleaseFunctionalTest {
         assertPublicationVersions("0.2.0-rc.2");
         git("tag", "-a", "v0.2.0-rc.2", "-m", "Qualified candidate");
         assertFailure(release("0.2.0-rc.2", git("rev-parse", "HEAD"), "main",
-            List.of("publishAllPublicationsToCentralBundleRepository", "-Pversion.stage=candidate")),
+            List.of("publishAllPublicationsToCentralBundleRepository", "-Pversion.stage=candidate", "-x", ":canRelease")),
             "Local tag 'v0.2.0-rc.2' already exists");
+    }
+
+    @Test
+    void candidateRejectsASymbolicReleaseLine() throws Exception {
+        String head = git("rev-parse", "HEAD");
+        git("symbolic-ref", "refs/heads/release/9.9.x", "refs/heads/main");
+        git("symbolic-ref", "HEAD", "refs/heads/release/9.9.x");
+
+        assertFailure(release("0.2.0-rc.1", head, "release/9.9.x", List.of(":canRelease", "-Pversion.stage=candidate")),
+            "Check out the named release line");
+    }
+
+    @Test
+    void candidateAnchorMustBeAtTheDistanceSelectedByTheLifecycle() throws Exception {
+        git("tag", "-a", "version-policy/1", "-m", "Adopt lifecycle");
+        git("tag", "-a", "stage/0.2.0/cut", "-m", "Cut maintenance line");
+        git("switch", "-c", "release/0.2.x");
+
+        assertFailure(release("0.2.0-rc.0", git("rev-parse", "HEAD"), "release/0.2.x",
+            List.of(":canRelease", "-Pversion.stage=candidate")), "Candidate build requires annotated");
     }
 
     @Test
@@ -176,11 +192,15 @@ class TaktReleaseFunctionalTest {
         var options = new ArrayList<>(arguments);
         options.addAll(List.of("--offline", "--max-workers=2"));
         return GradleRunner.create().withProjectDir(checkout.toFile())
-            .withTestKitDir(gradleHome.toFile())
-            .withEnvironment(Map.of("PATH", System.getenv("PATH"), "JAVA_HOME", System.getProperty("java.home"),
-                "GRADLE_RO_DEP_CACHE", Path.of(System.getProperty("takt.gradleUserHome"), "caches").toString(),
-                "GIT_CONFIG_NOSYSTEM", "1", "GIT_CONFIG_GLOBAL", "/dev/null"))
+            .withTestKitDir(Path.of(System.getProperty("takt.testKitHome")).toFile())
+            .withEnvironment(fixtureEnvironment())
             .withArguments(options);
+    }
+
+    private Map<String, String> fixtureEnvironment() {
+        return Map.of("PATH", System.getenv("PATH"), "JAVA_HOME", System.getProperty("java.home"),
+            "GRADLE_RO_DEP_CACHE", Path.of(System.getProperty("takt.gradleUserHome"), "caches").toString(),
+            "GIT_CONFIG_NOSYSTEM", "1", "GIT_CONFIG_GLOBAL", "/dev/null");
     }
 
     private String git(String... arguments) throws Exception {
@@ -188,8 +208,8 @@ class TaktReleaseFunctionalTest {
             "-c", "maintenance.auto=false"));
         command.addAll(List.of(arguments));
         var builder = new ProcessBuilder(command).directory(checkout.toFile()).redirectErrorStream(true);
-        builder.environment().put("GIT_CONFIG_NOSYSTEM", "1");
-        builder.environment().put("GIT_CONFIG_GLOBAL", "/dev/null");
+        builder.environment().clear();
+        builder.environment().putAll(fixtureEnvironment());
         Process process = builder.start();
         String output = new String(process.getInputStream().readAllBytes(), UTF_8);
         assertEquals(0, process.waitFor(), output);
