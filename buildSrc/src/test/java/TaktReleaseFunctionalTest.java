@@ -206,7 +206,7 @@ class TaktReleaseFunctionalTest {
     private GradleRunner gradle(List<String> arguments) {
         var options = new ArrayList<>(arguments);
         options.addAll(List.of("--offline", "--max-workers=2",
-            "-Porg.gradle.java.installations.paths=" + System.getProperty("takt.testJava17")));
+            "-Dorg.gradle.java.installations.paths=" + System.getProperty("takt.testJava17")));
         return GradleRunner.create().withProjectDir(checkout.toFile())
             .withTestKitDir(Path.of(System.getProperty("takt.testKitHome")).toFile())
             .withEnvironment(fixtureEnvironment())
