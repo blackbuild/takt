@@ -276,12 +276,14 @@ final class CiBuildContext {
         if (eventPath == null) {
             throw invalid(directDiagnostic + " A cumulative checkout requires GITHUB_EVENT_PATH.");
         }
+        String testedSourceSha = merge[2];
+        String testedTargetSha = predecessor[2];
         String target = GitHubStackEvent.readTargetBranch(project, eventPath, requestId, branch,
-            sourceBranch, merge[2], predecessor[2]);
+            sourceBranch, testedSourceSha, testedTargetSha);
         var targetRefs = selectRefs(candidates, target, null, true);
         var immediateTargetHistory = trackingHistory(project, target, targetRefs, null);
-        if (!immediateTargetHistory.contains(predecessor[2])
-            || !gitLines(project, "rev-list", "--first-parent", merge[2]).contains(predecessor[2])) {
+        if (!immediateTargetHistory.contains(testedTargetSha)
+            || !gitLines(project, "rev-list", "--first-parent", testedSourceSha).contains(testedTargetSha)) {
             throw invalid("cumulative pull_request base.sha must be on both the target tracking "
                 + "and upper source first-parent histories.");
         }

@@ -579,6 +579,11 @@ class ProjectVersionConventionPluginFunctionalTest {
         assertCacheRejected(runner, "must contain one valid JSON pull_request event object");
         Files.writeString(payload, event.replace("\"number\": 47", "\"note\": \"raw\tcontrol\", \"number\": 47"));
         assertCacheRejected(runner, "must contain one valid JSON pull_request event object");
+        Files.writeString(payload, " \n");
+        assertCacheRejected(runner, "must contain one valid JSON pull_request event object");
+        String malformedEncoding = event.replace("\"number\": 47", "\"note\": \"\u00ff\", \"number\": 47");
+        Files.write(payload, malformedEncoding.getBytes(StandardCharsets.ISO_8859_1));
+        assertCacheRejected(runner, "must contain one valid JSON pull_request event object");
 
         Files.writeString(payload, event);
         String advanced = git("commit-tree", "HEAD^{tree}", "-p", target, "-m", "Advance the raw target").trim();

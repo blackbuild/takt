@@ -9,6 +9,9 @@ import org.gradle.api.GradleException;
 import org.gradle.api.Project;
 
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -69,13 +72,14 @@ final class GitHubStackEvent {
             throw invalid(PATH_ENV + " must name an absolute path to the pull_request event file.");
         }
         var file = project.getLayout().file(providers.provider(path::toFile));
-        String payload = providers.fileContents(file).getAsText().get();
         try {
+            byte[] contents = providers.fileContents(file).getAsBytes().get();
+            String payload = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(contents)).toString();
             validateJsonTokens(payload);
             if (new JsonSlurperClassic().parseText(payload) instanceof Map<?, ?> event) {
                 return event;
             }
-        } catch (JsonException ignored) {
+        } catch (CharacterCodingException | JsonException ignored) {
             // An event may include untrusted text. Keep its contents out of the diagnostic.
         }
         throw invalid(PATH_ENV + " must contain one valid JSON pull_request event object.");
@@ -112,7 +116,7 @@ final class GitHubStackEvent {
             previous = token;
             end = tokens.end();
         }
-        if (!scopes.isEmpty() || !JSON_WHITESPACE.matcher(payload).region(end, payload.length()).matches()) {
+        if (end == 0 || !scopes.isEmpty() || !JSON_WHITESPACE.matcher(payload).region(end, payload.length()).matches()) {
             throw new JsonException("Invalid JSON payload");
         }
     }
