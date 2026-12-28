@@ -20,8 +20,10 @@ checkout_args=("-Ptakt.releaseCommit=$head" "-Ptakt.releaseLine=$line")
   :canRelease check validatePlugins
 ```
 
-Candidate identity comes from the annotated `stage/<version>/candidate` anchor and its first-parent
-distance to HEAD. Final selection calls `versionPolicy.buildFinal` before the subprojects configure
+Candidate identity comes from the Git lifecycle and the first-parent distance to its active anchor.
+On `main`, use the annotated `stage/<version>/candidate` anchor. A maintenance line can also enter
+candidate at an annotated cut or, for the next patch, at the preceding annotated final tag.
+Final selection calls `versionPolicy.buildFinal` before the subprojects configure
 their publications. It requires the matching annotated RC at HEAD and an unused final tag identity.
 Staging, signing and final Portal tasks depend on the local `canRelease` check. Ordinary builds use
 the Git build identity. Central file staging and signing require the complete release request, and
@@ -33,8 +35,8 @@ Use a disposable full clone with no release credentials. In that clone, annotate
 candidate anchor with `git tag -a stage/0.2.0/candidate <anchor-sha> -m 'Rehearsal anchor'`.
 Use the actual first-parent distance for `N` in `0.2.0-rc.N`. Run the candidate command above, then
 annotate the qualified HEAD with `git tag -a v0.2.0-rc.N -m 'Rehearsal RC'` and repeat for final.
-Run both verification lanes with Java 17 and 21. The standalone Real-Git TestKit fixtures run with
-`./gradlew --offline -p buildSrc test` after the suite has cached its public build dependencies.
+Run both verification lanes with Java 17 and 21. Run the Real-Git TestKit fixtures with
+`./gradlew --offline :buildSrc:test` after the suite has cached its public build dependencies.
 
 For a signed rehearsal, use a passphrase-protected throwaway signing key in a Gradle home without real release credentials. Run
 `publishAllPublicationsToCentralBundleRepository` with the final request, `--offline` and

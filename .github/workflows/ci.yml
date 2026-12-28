@@ -83,3 +83,7 @@ jobs:
           GIT_CONFIG_COUNT: '1'
           GIT_CONFIG_KEY_0: maintenance.auto
           GIT_CONFIG_VALUE_0: 'false'
+      - name: Verify release build fixtures
+        run: >-
+          ./gradlew --no-daemon :buildSrc:test
+          -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64

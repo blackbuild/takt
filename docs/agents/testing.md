@@ -17,12 +17,16 @@ JDK. Offline mode assumes the wrapper distribution and dependencies are already 
 
 ```sh
 ./gradlew --offline :takt-version:check :takt-version:validatePlugins :takt-ide:check :takt-ide:validatePlugins
+./gradlew --offline :buildSrc:test
 ```
 
 The version module's `test` and `testOnJava17` tasks launch TestKit with Java 21 and Java 17 respectively.
 The IDE module's `test` task uses the JVM running Gradle. Each module has an offline consumer fixture that
 resolves its own Gradle-generated marker and implementation from a temporary repository. The test tracer is
 private to the version module's TestKit classpath.
+
+The Verify matrix runs `:buildSrc:test` after the module checks have cached the public build dependencies.
+The release fixtures start TestKit on the launcher JVM and pass the resolved Java 17 toolchain to the fixture build.
 
 The fixtures use the selected Gradle distribution's bundled Groovy. For additional IDE compatibility
 investigation, `-PideTestGradle8Home=<installation>` runs the IDE fixture on an installed Gradle 8.14.4.

@@ -70,12 +70,8 @@ class TaktReleaseFunctionalTest {
         git("commit", "-m", "Merged from side");
         git("switch", "main");
         git("merge", "--no-ff", "side", "-m", "Merge side");
-        var tasks = new ArrayList<>(POMS);
-        tasks.addAll(List.of(":canRelease", "-Pversion.stage=candidate"));
+        assertCandidatePublications("0.2.0-rc.2", "main");
 
-        release("0.2.0-rc.2", git("rev-parse", "HEAD"), "main", tasks).build();
-
-        assertPublicationVersions("0.2.0-rc.2");
         git("tag", "-a", "v0.2.0-rc.2", "-m", "Qualified candidate");
         assertFailure(release("0.2.0-rc.2", git("rev-parse", "HEAD"), "main",
             List.of("publishAllPublicationsToCentralBundleRepository", "-Pversion.stage=candidate", "-x", ":canRelease")),
@@ -93,13 +89,22 @@ class TaktReleaseFunctionalTest {
     }
 
     @Test
-    void candidateAnchorMustBeAtTheDistanceSelectedByTheLifecycle() throws Exception {
+    void candidateUsesTheMaintenanceCutAfterLifecycleAdoption() throws Exception {
         git("tag", "-a", "version-policy/1", "-m", "Adopt lifecycle");
         git("tag", "-a", "stage/0.2.0/cut", "-m", "Cut maintenance line");
         git("switch", "-c", "release/0.2.x");
 
-        assertFailure(release("0.2.0-rc.0", git("rev-parse", "HEAD"), "release/0.2.x",
-            List.of(":canRelease", "-Pversion.stage=candidate")), "Candidate build requires annotated");
+        assertCandidatePublications("0.2.0-rc.0", "release/0.2.x");
+    }
+
+    @Test
+    void candidateUsesThePreviousFinalForTheNextMaintenancePatch() throws Exception {
+        git("tag", "-a", "v0.2.0-rc.1", "-m", "Qualified candidate");
+        git("tag", "-a", "v0.2.0", "-m", "Released maintenance baseline");
+        git("switch", "-c", "release/0.2.x");
+        git("commit", "--allow-empty", "-m", "First maintenance patch candidate");
+
+        assertCandidatePublications("0.2.1-rc.1", "release/0.2.x");
     }
 
     @Test
@@ -134,6 +139,9 @@ class TaktReleaseFunctionalTest {
         git("switch", "--detach");
         assertFailure(release("0.2.0-rc.1", head, "main", List.of(":printVersion", "-Pversion.stage=candidate",
             "-PreferenceBranch=main")), "Check out the named release line");
+        git("switch", "main");
+        git("tag", "-d", "stage/0.2.0/candidate");
+        assertFailure(release("0.2.0-rc.1", head, "main", tasks), "Git selected '0.1.0-dev.2+" + head + "'");
     }
 
     @Test
@@ -151,6 +159,13 @@ class TaktReleaseFunctionalTest {
         assertFailure(gradle(List.of(":takt-ide:publishPlugins", "-x", ":takt-ide:signPluginMavenPublication",
             "-x", ":takt-ide:signIdePluginMarkerMavenPublication")),
             "Plugin Portal publication requires an explicit final Takt release request");
+    }
+
+    private void assertCandidatePublications(String version, String line) throws Exception {
+        var tasks = new ArrayList<>(POMS);
+        tasks.addAll(List.of(":canRelease", "-Pversion.stage=candidate"));
+        release(version, git("rev-parse", "HEAD"), line, tasks).build();
+        assertPublicationVersions(version);
     }
 
     private void assertFailure(GradleRunner runner, String diagnostic) {
@@ -190,7 +205,8 @@ class TaktReleaseFunctionalTest {
 
     private GradleRunner gradle(List<String> arguments) {
         var options = new ArrayList<>(arguments);
-        options.addAll(List.of("--offline", "--max-workers=2"));
+        options.addAll(List.of("--offline", "--max-workers=2",
+            "-Porg.gradle.java.installations.paths=" + System.getProperty("takt.testJava17")));
         return GradleRunner.create().withProjectDir(checkout.toFile())
             .withTestKitDir(Path.of(System.getProperty("takt.testKitHome")).toFile())
             .withEnvironment(fixtureEnvironment())

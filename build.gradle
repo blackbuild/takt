@@ -35,15 +35,8 @@ if ([releaseVersion, releaseCommit, releaseLine].any { it != null }) {
                 git("symbolic-ref", "--quiet", "HEAD") != branch) {
             throw new GradleException("Check out the named release line from takt.releaseLine for a candidate build.")
         }
-        def candidate = releaseVersion =~ /^(.+)-rc\.(0|[1-9][0-9]*)$/
-        if (!candidate.matches() || version.toString() != releaseVersion) {
+        if (!(releaseVersion ==~ /.+-rc\.(0|[1-9][0-9]*)/) || version.toString() != releaseVersion) {
             throw new GradleException("takt.releaseVersion must match the clean Git candidate version. Git selected '${version}'.")
-        }
-        def anchor = "refs/tags/stage/${candidate.group(1)}/candidate"
-        def anchorCommit = git("rev-parse", "--verify", "${anchor}^{commit}")
-        if (anchorCommit == null || git("cat-file", "-t", anchor) != "tag" ||
-                anchorCommit != git("rev-parse", "--verify", "${releaseCommit}~${candidate.group(2)}")) {
-            throw new GradleException("Candidate build requires annotated ${anchor} at the first-parent RC distance from HEAD.")
         }
         if (git("show-ref", "--verify", "--quiet", "refs/tags/v${releaseVersion}") != null) {
             throw new GradleException("Local tag 'v${releaseVersion}' already exists for the proposed candidate version.")

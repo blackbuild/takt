@@ -25,4 +25,6 @@ tasks.named("test", Test) {
     systemProperty("takt.suiteFiles", suiteFiles.join(","))
     systemProperty("takt.gradleUserHome", gradle.gradleUserHomeDir)
     systemProperty("takt.testKitHome", layout.buildDirectory.dir("release-test-kit").get().asFile)
+    def java17 = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    systemProperty("takt.testJava17", java17.get().metadata.installationPath.asFile)
 }
