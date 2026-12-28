@@ -5,12 +5,9 @@ package com.blackbuild.takt.version;
 import groovy.json.JsonException;
 import groovy.json.JsonLexer;
 import groovy.json.JsonSlurperClassic;
-import groovy.json.JsonToken;
-import groovy.json.JsonTokenType;
 import org.gradle.api.GradleException;
 import org.gradle.api.Project;
 
-import java.io.StringReader;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -19,13 +16,22 @@ import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
-record GitHubStackEvent(String branch, String sha) {
+final class GitHubStackEvent {
 
     static final String PATH_ENV = "GITHUB_EVENT_PATH";
+    private static final Pattern JSON_TOKEN = Pattern.compile(
+        "\\G[ \\r\\n\\t]*(\"(?:[^\"\\\\\\x00-\\x1f]|\\\\(?:[\"\\\\/bfnrt]|u[0-9a-fA-F]{4}))*+\""
+            + "|-?(?:0|[1-9][0-9]*+)(?:\\.[0-9]++)?+(?:[eE][+-]?[0-9]++)?+(?![.eE+0-9-])"
+            + "|true|false|null|[{}\\[\\]:,])");
+    private static final Pattern JSON_WHITESPACE = Pattern.compile("[ \\r\\n\\t]*");
 
-    static GitHubStackEvent read(Project project, String eventPath, String id, String trunk,
-                                 String sourceRef, String sourceSha) {
+    private GitHubStackEvent() {
+    }
+
+    static String readTargetBranch(Project project, String eventPath, String id, String trunk,
+                                   String sourceRef, String sourceSha, String targetSha) {
         var event = readPullRequestEvent(project, eventPath);
         Object number = event.get("number");
         if (!(number instanceof Integer || number instanceof Long || number instanceof BigInteger)
@@ -45,11 +51,10 @@ record GitHubStackEvent(String branch, String sha) {
         if (!(target.get("ref") instanceof String branch) || branch.equals(trunk) || !Git.isLiteralBranch(project, branch)) {
             throw invalid("cumulative pull_request base.ref must name a literal target branch distinct from the stack trunk.");
         }
-        if (!(target.get("sha") instanceof String sha)
-            || !CiBuildContext.isFullObjectId(sha, sourceSha)) {
-            throw invalid("cumulative pull_request base.sha must be a full Git commit SHA.");
+        if (!targetSha.equals(target.get("sha"))) {
+            throw invalid("cumulative pull_request base.sha must match the tested predecessor's full second-parent SHA.");
         }
-        return new GitHubStackEvent(branch, sha);
+        return branch;
     }
 
     private static Map<?, ?> readPullRequestEvent(Project project, String eventPath) {
@@ -78,33 +83,37 @@ record GitHubStackEvent(String branch, String sha) {
 
     private static void validateJsonTokens(String payload) {
         var scopes = new ArrayDeque<JsonScope>();
-        JsonToken previous = null;
-        var tokens = new JsonLexer(new StringReader(payload));
-        while (tokens.hasNext()) {
-            var token = tokens.next();
-            if (scopes.isEmpty() && (previous != null || token.getType() != JsonTokenType.OPEN_CURLY)) {
+        String previous = "";
+        var tokens = JSON_TOKEN.matcher(payload);
+        int end = 0;
+        // The Groovy object parser accepts duplicate fields and some malformed lexical forms.
+        while (tokens.find()) {
+            String token = tokens.group(1);
+            char kind = token.charAt(0);
+            if (scopes.isEmpty() && (end != 0 || kind != '{')) {
                 throw new JsonException("Expected one JSON object");
             }
-            switch (token.getType()) {
-                case OPEN_CURLY -> scopes.push(new JsonScope(JsonTokenType.CLOSE_CURLY, new HashSet<>()));
-                case OPEN_BRACKET -> scopes.push(new JsonScope(JsonTokenType.CLOSE_BRACKET, Set.of()));
-                case CLOSE_CURLY, CLOSE_BRACKET -> {
-                    if (scopes.pop().end() != token.getType() || previous.getType() == JsonTokenType.COMMA) {
+            switch (kind) {
+                case '{' -> scopes.push(new JsonScope('}', new HashSet<>()));
+                case '[' -> scopes.push(new JsonScope(']', Set.of()));
+                case '}', ']' -> {
+                    if (scopes.pop().end() != kind || previous.equals(",")) {
                         throw new JsonException("Invalid JSON object or array end");
                     }
                 }
-                case COLON -> {
-                    if (previous.getType() != JsonTokenType.STRING || scopes.peek().end() != JsonTokenType.CLOSE_CURLY
-                        || !scopes.peek().fields().add(previous.getValue())) {
+                case ':' -> {
+                    if (!previous.startsWith("\"") || scopes.peek().end() != '}'
+                        || !scopes.peek().fields().add(JsonLexer.unescape(previous))) {
                         throw new JsonException("Invalid or duplicate JSON field");
                     }
                 }
                 default -> { }
             }
             previous = token;
+            end = tokens.end();
         }
-        if (!scopes.isEmpty()) {
-            throw new JsonException("Unclosed JSON object or array");
+        if (!scopes.isEmpty() || !JSON_WHITESPACE.matcher(payload).region(end, payload.length()).matches()) {
+            throw new JsonException("Invalid JSON payload");
         }
     }
 
@@ -116,5 +125,5 @@ record GitHubStackEvent(String branch, String sha) {
         return new GradleException("GitHub build context: " + message);
     }
 
-    private record JsonScope(JsonTokenType end, Set<Object> fields) {}
+    private record JsonScope(char end, Set<String> fields) {}
 }

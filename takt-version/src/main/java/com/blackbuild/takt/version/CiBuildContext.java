@@ -105,7 +105,7 @@ final class CiBuildContext {
             String sameNamedSource = branch.equals(sourceBranch) ? sourceSha : null;
             var trackingHistory = trackingHistory(project, branch, selection, sameNamedSource);
             List<String> targetHistory = sourceSha == null
-                ? pullRequestMergeTarget(project, requestId, branch, sourceBranch, head, trackingHistory, candidates)
+                ? pullRequestMergeHistory(project, requestId, branch, sourceBranch, head, trackingHistory, candidates)
                 : pullRequestSourceTarget(project, head, branch, checkoutHistory, trackingHistory);
             if (needsFork) {
                 requirePrimaryRef(refs, primary);
@@ -254,7 +254,7 @@ final class CiBuildContext {
         }
     }
 
-    private static List<String> pullRequestMergeTarget(Project project, String requestId, String branch,
+    private static List<String> pullRequestMergeHistory(Project project, String requestId, String branch,
                                                        String sourceBranch, String head,
                                                        List<String> trackingHistory, List<Git.Ref> candidates) {
         String[] merge = commitAndParents(project, head);
@@ -276,13 +276,14 @@ final class CiBuildContext {
         if (eventPath == null) {
             throw invalid(directDiagnostic + " A cumulative checkout requires GITHUB_EVENT_PATH.");
         }
-        var target = GitHubStackEvent.read(project, eventPath, requestId, branch, sourceBranch, merge[2]);
-        var targetRefs = selectRefs(candidates, target.branch(), null, true);
-        var targetHistory = trackingHistory(project, target.branch(), targetRefs, null);
-        if (!target.sha().equals(predecessor[2]) || !targetHistory.contains(target.sha())
-            || !gitLines(project, "rev-list", "--first-parent", merge[2]).contains(target.sha())) {
-            throw invalid("cumulative pull_request base.sha must identify the tested predecessor's second parent "
-                + "on both the target tracking and upper source first-parent histories.");
+        String target = GitHubStackEvent.readTargetBranch(project, eventPath, requestId, branch,
+            sourceBranch, merge[2], predecessor[2]);
+        var targetRefs = selectRefs(candidates, target, null, true);
+        var immediateTargetHistory = trackingHistory(project, target, targetRefs, null);
+        if (!immediateTargetHistory.contains(predecessor[2])
+            || !gitLines(project, "rev-list", "--first-parent", merge[2]).contains(predecessor[2])) {
+            throw invalid("cumulative pull_request base.sha must be on both the target tracking "
+                + "and upper source first-parent histories.");
         }
         return trackingHistory.subList(testedTrunkIndex, trackingHistory.size());
     }
@@ -295,16 +296,12 @@ final class CiBuildContext {
         if (!head.equals(sourceSha)) {
             throw invalid(PR_HEAD_ENV + " must match the full checkout HEAD SHA.");
         }
-        if (!isFullObjectId(eventSha, head)) {
+        if (eventSha == null || eventSha.length() != head.length() || !OBJECT_ID.matcher(eventSha).matches()) {
             throw invalid("GITHUB_SHA must be a full pull_request event merge SHA.");
         }
         if (eventSha.equals(sourceSha)) {
             throw invalid(PR_HEAD_ENV + " must differ from the pull_request event merge SHA in GITHUB_SHA.");
         }
-    }
-
-    static boolean isFullObjectId(String sha, String knownCommit) {
-        return sha != null && sha.length() == knownCommit.length() && OBJECT_ID.matcher(sha).matches();
     }
 
     private static List<String> pullRequestSourceTarget(Project project, String head, String branch,

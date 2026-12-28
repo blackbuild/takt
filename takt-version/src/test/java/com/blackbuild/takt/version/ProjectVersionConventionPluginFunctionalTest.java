@@ -41,6 +41,7 @@ class ProjectVersionConventionPluginFunctionalTest {
     private static final String CREDENTIAL_NAME = "GITHUB_TOKEN";
     private static final String CREDENTIAL_VALUE = "version-fixture-credential-sentinel";
     private static final String PR_HEAD_ENV = "TAKT_GITHUB_PR_HEAD_SHA";
+    private static final String EVENT_PATH_ENV = "GITHUB_EVENT_PATH";
 
     private static final String WRITE_BUILD_TIMESTAMP = """
 
@@ -437,7 +438,7 @@ class ProjectVersionConventionPluginFunctionalTest {
         git("update-ref", "refs/remotes/origin/feature/base", head());
         git("switch", "-c", "ci/merge", built);
         ciEnvironment = new HashMap<>(githubPullRequest("42", "feature/base", "feature/top", built));
-        ciEnvironment.put("GITHUB_EVENT_PATH", "unused-relative-payload.json");
+        ciEnvironment.put(EVENT_PATH_ENV, "unused-relative-payload.json");
 
         assertVersion(core + "-dev.pr.42+" + built, "-PreferenceBranch=feature/base");
         assertPreflightFailure("Pull request builds are development-only");
@@ -480,7 +481,7 @@ class ProjectVersionConventionPluginFunctionalTest {
         // A release tag on the source must not become the inherited core.
         annotate(line.equals("main") ? "v2.1.0" : "v1.2.5");
         ciEnvironment = githubPullRequestSource("42", "feature/base", "feature/top", source);
-        ciEnvironment.put("GITHUB_EVENT_PATH", "unused-relative-payload.json");
+        ciEnvironment.put(EVENT_PATH_ENV, "unused-relative-payload.json");
         assertVersion(core + "-dev.pr.42+" + source);
         git("switch", "-c", "ci/source");
         assertVersion(core + "-dev.pr.42+" + source);
@@ -541,7 +542,7 @@ class ProjectVersionConventionPluginFunctionalTest {
                 }
             }
             """.formatted(target, source);
-        ciEnvironment.put("GITHUB_EVENT_PATH", payload.toString());
+        ciEnvironment.put(EVENT_PATH_ENV, payload.toString());
         assertVersionFailure("GITHUB_EVENT_PATH", "must name an absolute path");
         Files.writeString(payload, event);
         String version = "2.1.0-dev.pr.47+" + built;
@@ -560,15 +561,23 @@ class ProjectVersionConventionPluginFunctionalTest {
         Files.writeString(payload, event.replace(source, target));
         assertCacheRejected(runner, "head.ref and head.sha must match");
         Files.writeString(payload, event.replace(target, target.substring(0, 12)));
-        assertCacheRejected(runner, "base.sha must be a full Git commit SHA");
+        assertCacheRejected(runner, "base.sha must match the tested predecessor's full second-parent SHA");
         // The same checkout could be a direct event against this predecessor before the raw target was reset.
         Files.writeString(payload, event.replace(target, lowerMerge));
-        assertCacheRejected(runner, "base.sha must identify the tested predecessor's second parent");
+        assertCacheRejected(runner, "base.sha must match the tested predecessor's full second-parent SHA");
         Files.writeString(payload, event.replace("\"number\": 47", "\"number\": 48, \"number\": 47"));
+        assertCacheRejected(runner, "must contain one valid JSON pull_request event object");
+        Files.writeString(payload, event.replace("\"number\": 47", "\"n\\" + "u0075mber\": 48, \"number\": 47"));
         assertCacheRejected(runner, "must contain one valid JSON pull_request event object");
         Files.writeString(payload, event + "garbage");
         assertCacheRejected(runner, "must contain one valid JSON pull_request event object");
         Files.writeString(payload, event + "]");
+        assertCacheRejected(runner, "must contain one valid JSON pull_request event object");
+        Files.writeString(payload, event.replace("\"number\": 47", "\"number\": 047"));
+        assertCacheRejected(runner, "must contain one valid JSON pull_request event object");
+        Files.writeString(payload, event + " \"unterminated");
+        assertCacheRejected(runner, "must contain one valid JSON pull_request event object");
+        Files.writeString(payload, event.replace("\"number\": 47", "\"note\": \"raw\tcontrol\", \"number\": 47"));
         assertCacheRejected(runner, "must contain one valid JSON pull_request event object");
 
         Files.writeString(payload, event);
@@ -579,7 +588,7 @@ class ProjectVersionConventionPluginFunctionalTest {
         assertCacheRejected(runner, "conflicting ref tips for branch 'feature/base'");
         git("update-ref", "-d", "refs/remotes/mirror/feature/base");
         git("update-ref", "refs/remotes/origin/feature/base", lowerMerge);
-        assertCacheRejected(runner, "base.sha must identify the tested predecessor's second parent");
+        assertCacheRejected(runner, "base.sha must be on both the target tracking and upper source first-parent histories");
         git("update-ref", "refs/remotes/origin/feature/base", target);
         git("update-ref", "refs/remotes/origin/main", testedPrimary + "^");
         assertCacheRejected(runner, "merge's first parent is not on the first-parent history");
@@ -3175,7 +3184,7 @@ class ProjectVersionConventionPluginFunctionalTest {
         var environment = new HashMap<>(System.getenv());
         // A TestKit checkout must never be treated as the outer CI job's checkout.
         environment.keySet().removeAll(List.of("GITHUB_ACTIONS", "GITHUB_EVENT_NAME",
-            "GITHUB_REF", "GITHUB_REF_NAME", "GITHUB_SHA", "GITHUB_BASE_REF", "GITHUB_HEAD_REF", PR_HEAD_ENV));
+            "GITHUB_REF", "GITHUB_REF_NAME", "GITHUB_SHA", "GITHUB_BASE_REF", "GITHUB_HEAD_REF", PR_HEAD_ENV, EVENT_PATH_ENV));
         return environment;
     }
 
