@@ -1,19 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-def releaseCore = "0.1.1"
-def releaseVersion = providers.gradleProperty("takt.releaseVersion").orNull
-if (releaseVersion != null && releaseVersion != releaseCore &&
-        !(releaseVersion ==~ /${java.util.regex.Pattern.quote(releaseCore)}-rc\.(0|[1-9][0-9]*)/)) {
-    throw new GradleException("takt.releaseVersion must be ${releaseCore} or ${releaseCore}-rc.N (N is the first-parent distance).")
-}
-
 def sourceRepository = "https://github.com/blackbuild/takt"
 def licenseFile = layout.settingsDirectory.file("LICENSE")
 
 group = "com.blackbuild.takt"
-if (releaseVersion != null) {
-    version = releaseVersion
-}
 
 pluginManager.withPlugin("java") {
     def java17 = JavaLanguageVersion.of(17)

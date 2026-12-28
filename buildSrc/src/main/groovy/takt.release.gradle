@@ -2,27 +2,36 @@
 
 import java.nio.file.Files
 
+import org.gradle.api.publish.maven.tasks.PublishToMavenRepository
 import org.gradle.plugins.signing.Sign
 import org.gradle.plugins.signing.SigningExtension
 
-def releaseVersion = providers.gradleProperty("takt.releaseVersion").orNull
+def releaseRequested = providers.gradleProperty("takt.releaseVersion").present
+def finalRequested = releaseRequested && providers.gradleProperty("version.stage").getOrElse("final") == "final"
+def releaseVersion = version.toString()
 def centralRepository = layout.settingsDirectory.dir("build/central-repository/${releaseVersion}")
 
-if (releaseVersion != null) {
+if (releaseRequested) {
     publishing.repositories {
         maven {
             name = "centralBundle"
             url = centralRepository
         }
     }
+    tasks.withType(PublishToMavenRepository).configureEach {
+        dependsOn(":canRelease")
+    }
 }
 
 def artifactId = project.name
 def groupPath = group.toString().replace('.', '/')
 tasks.named("publishPlugins") {
+    if (finalRequested) {
+        dependsOn(":canRelease")
+    }
     doFirst { portalTask ->
-        if (releaseVersion == null || releaseVersion.contains("-rc.")) {
-            throw new GradleException("Plugin Portal publication requires the final -Ptakt.releaseVersion.")
+        if (!finalRequested) {
+            throw new GradleException("Plugin Portal publication requires an explicit final Takt release request.")
         }
 
         // Plugin Publish 2.2.1 uploads the normalized implementation publication.
@@ -48,14 +57,17 @@ tasks.named("publishPlugins") {
 }
 
 tasks.withType(Sign).configureEach {
+    if (releaseRequested) {
+        dependsOn(":canRelease")
+    }
     def signingKey = providers.environmentVariable("SIGNING_KEY").orNull
     def signingPassword = providers.environmentVariable("SIGNING_PASSWORD").orNull
     if (signingKey || signingPassword) {
         project.extensions.getByType(SigningExtension).useInMemoryPgpKeys(signingKey ?: null, signingPassword ?: null)
     }
     doFirst {
-        if (releaseVersion == null) {
-            throw new GradleException("Signing requires an explicit -Ptakt.releaseVersion.")
+        if (!releaseRequested) {
+            throw new GradleException("Signing requires an explicit Takt release request.")
         }
     }
 }

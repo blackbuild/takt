@@ -2,10 +2,48 @@
 
 plugins {
     id "takt.build-conventions"
-    id "com.blackbuild.takt.version" version "0.1.1" apply false
+    id "com.blackbuild.takt.version" version "0.1.1"
 }
 
-// Explicit release builds still use the bootstrap version selection.
-if (!providers.gradleProperty("takt.releaseVersion").present) {
-    pluginManager.apply("com.blackbuild.takt.version")
+def releaseVersion = providers.gradleProperty("takt.releaseVersion").orNull
+def releaseCommit = providers.gradleProperty("takt.releaseCommit").orNull
+def releaseLine = providers.gradleProperty("takt.releaseLine").orNull
+if ([releaseVersion, releaseCommit, releaseLine].any { it != null }) {
+    if ([releaseVersion, releaseCommit, releaseLine].any { it == null || it.isBlank() }) {
+        throw new GradleException("Supply takt.releaseVersion, takt.releaseCommit and takt.releaseLine together.")
+    }
+    if (providers.gradleProperty("takt.version.primaryBranch").getOrElse("main") != "main") {
+        throw new GradleException("Takt releases require main as the primary release line.")
+    }
+    if (providers.gradleProperty("version.stage").getOrElse("final") == "candidate") {
+        def git = { String... arguments ->
+            def result = providers.exec {
+                commandLine(["git"] + arguments.toList())
+                workingDir(layout.projectDirectory)
+                environment("GIT_NO_LAZY_FETCH", "1")
+                environment("GIT_ALLOW_PROTOCOL", "")
+                ignoreExitValue = true
+            }
+            result.result.get().exitValue == 0 ? result.standardOutput.asText.get().strip() : null
+        }
+        if (git("rev-parse", "--verify", "HEAD") != releaseCommit) {
+            throw new GradleException("takt.releaseCommit must match the full HEAD SHA.")
+        }
+        if ((releaseLine != "main" && !(releaseLine ==~ /release\/[0-9]+\.[0-9]+\.x/)) ||
+                git("symbolic-ref", "--quiet", "--no-recurse", "HEAD") != "refs/heads/${releaseLine}") {
+            throw new GradleException("Check out the named release line from takt.releaseLine for a candidate build.")
+        }
+        def core = releaseVersion.replaceFirst(/-rc\.(0|[1-9][0-9]*)$/, "")
+        if (core == releaseVersion || version.toString() != releaseVersion) {
+            throw new GradleException("takt.releaseVersion must match the clean Git candidate version. Git selected '${version}'.")
+        }
+        def anchor = "refs/tags/stage/${core}/candidate"
+        if (git("cat-file", "-t", anchor) != "tag" ||
+                !git("rev-list", "--first-parent", releaseCommit)?.readLines()?.contains(git("rev-parse", "--verify", "${anchor}^{commit}"))) {
+            throw new GradleException("Candidate build requires annotated ${anchor} on the first-parent history of HEAD.")
+        }
+    } else {
+        versionPolicy.requireMaintenanceRc.set(true)
+        versionPolicy.buildFinal(releaseCommit, releaseLine, releaseVersion)
+    }
 }

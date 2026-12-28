@@ -5,9 +5,10 @@ repository for the implementation, consumer interfaces, Gradle TestKit fixtures,
 
 ## Suite
 
-The root applies the published version plugin to select the suite version for ordinary builds. The
-[local build convention](buildSrc/src/main/groovy/takt.build-conventions.gradle) supplies the common group
-and handles explicitly selected bootstrap release versions. Both modules follow a shared
+The root applies the published version plugin to select the suite version for ordinary and
+[explicit release builds](docs/takt-release-build.md). The
+[local build convention](buildSrc/src/main/groovy/takt.build-conventions.gradle) supplies the common group.
+Both modules follow a shared
 release cadence and each produce their own Gradle Plugin Portal marker and implementation artifacts.
 
 - [`takt-version`](takt-version/README.md) owns the local Git version calculator exposed as `com.blackbuild.takt.version`.

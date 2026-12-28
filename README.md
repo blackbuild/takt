@@ -15,7 +15,8 @@ Use in other projects is welcome. Contributions and feature requests are conside
 
 Use the Gradle Plugin Portal to resolve either plugin independently. The 0.1.1 release plan requires the matching
 marker and implementation artifacts in Maven Central, which backs the Portal's Maven endpoint when it redirects.
-The [release runbook](docs/takt-0.1.1-release.md) records the current availability and release gates.
+See the [Takt release build](docs/takt-release-build.md) for the operator interface and local rehearsal.
+The [0.1.1 runbook](docs/takt-0.1.1-release.md) records the bootstrap release.
 Both plugins share one release version. The exercised support line is Gradle 9.7.1 with Java 17 or Java 21.
 The plugins target Java 17 bytecode.
 
