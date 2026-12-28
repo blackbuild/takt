@@ -234,14 +234,9 @@ compatible when its tip is on that tracking tip's first-parent history.
 - For the default GitHub merge checkout, leave `TAKT_GITHUB_PR_HEAD_SHA` unset. HEAD must match `GITHUB_SHA`
   and have exactly two parents. The merge's first parent must be on the target tip's first-parent history.
   The lifecycle core comes from the tested parent, even if the target tracking ref has advanced.
-- A feature-target event can also have the preceding PR's synthetic test merge as its first parent.
-  For this cumulative checkout, the preceding merge must have two parents. Its second parent must
-  equal the agreed target tracking tip and appear on the upper source's first-parent history.
-  Its first parent must be a revision on the first-parent history of a uniquely identified lifecycle line.
-  That revision supplies the core. If the feature target has moved since GitHub tested the stack, the
-  cumulative checkout fails when the exact target tip can no longer be verified. See the [Stack #48
-  cumulative example](https://github.com/blackbuild/takt/actions/runs/52028661746) and the [direct
-  example](https://github.com/blackbuild/takt/actions/runs/52030076404).
+- A cumulative stack test merge can have an earlier synthetic test merge as its first parent.
+  When that parent is outside the target's first-parent history, the current reader rejects the event.
+  The checked-out graph and tracking tip alone cannot verify the raw target revision from the event.
 - When a workflow deliberately checks out the pull request source, set the environment variable
   `TAKT_GITHUB_PR_HEAD_SHA` to `${{ github.event.pull_request.head.sha }}`. It must equal the full actual
   HEAD SHA and differ from `GITHUB_SHA`. The event merge object may be absent from the checkout.

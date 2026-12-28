@@ -449,6 +449,28 @@ class ProjectVersionConventionPluginFunctionalTest {
         var runner = cachedVersionRunner("printVersion");
         assertCachedOutput(runner, "Configuration cache entry stored.", core + "-dev.pr.42+" + built);
         assertCachedOutput(runner, "Reusing configuration cache.", core + "-dev.pr.42+" + built);
+        git("update-ref", "refs/remotes/pull/42/merge", built);
+        var validEnvironment = runner.getEnvironment();
+        var syntheticAlias = new HashMap<>(validEnvironment);
+        syntheticAlias.put("GITHUB_BASE_REF", "42/merge");
+        assertCacheRejected(runner.withEnvironment(syntheticAlias), "no direct remote-tracking ref for branch '42/merge'");
+        runner.withEnvironment(validEnvironment);
+
+        git("update-ref", "refs/remotes/mirror/feature/base", source);
+        assertCacheRejected(runner, "conflicting ref tips for branch 'feature/base'");
+        git("update-ref", "-d", "refs/remotes/mirror/feature/base");
+        String targetTip = git("rev-parse", "refs/remotes/origin/feature/base").trim();
+        git("update-ref", "-d", "refs/remotes/origin/feature/base");
+        assertCacheRejected(runner, "no direct remote-tracking ref for branch 'feature/base'");
+        git("update-ref", "refs/remotes/origin/feature/base", targetTip);
+        git("branch", "feature/base", source);
+        assertCacheRejected(runner, "local branch 'feature/base' is not on the first-parent history");
+        git("branch", "-D", "feature/base");
+        if (line.equals("main")) {
+            git("update-ref", "refs/remotes/origin/release/1.2.x", target + "^");
+            assertCacheRejected(runner, "must have a unique nearest first-parent lifecycle fork");
+            git("update-ref", "-d", "refs/remotes/origin/release/1.2.x");
+        }
         Files.writeString(projectDirectory.resolve("notes.txt"), "untracked change");
         assertCachedOutput(runner, "Configuration cache entry stored.", core + "-dev.pr.42.uncommitted+" + built);
         Files.delete(projectDirectory.resolve("notes.txt"));
@@ -463,7 +485,22 @@ class ProjectVersionConventionPluginFunctionalTest {
     }
 
     @Test
-    void versionsTheCumulativeGitHubMergeFromItsTestedLifecycleRevision() throws Exception {
+    void acceptsADirectTrackingRefOnARemoteNamedPullForAnEstablishedPrimaryLine() throws Exception {
+        initialize("47/merge");
+        String target = head();
+        git("remote", "add", "pull", ".");
+        git("update-ref", "refs/remotes/pull/47/merge", target);
+        git("switch", "-c", "feature/fix");
+        git("commit", "--allow-empty", "-m", "Build the pull request feature");
+        mergeIntoDetachedTarget(target, "feature/fix");
+        String built = head();
+        ciEnvironment = githubPullRequest("42", "47/merge", "feature/fix", built);
+
+        assertVersion("0.1.0-dev.pr.42+" + built, "-Ptakt.version.primaryBranch=47/merge");
+    }
+
+    @Test
+    void rejectsACumulativeMergeWithoutEventTimeTargetEvidence() throws Exception {
         initialize("main", FINAL_BUILD_ADAPTER);
         annotate("v1.2.3");
         git("switch", "-c", "feature/base");
@@ -472,7 +509,6 @@ class ProjectVersionConventionPluginFunctionalTest {
         git("update-ref", "refs/remotes/origin/feature/base", target);
         git("switch", "-c", "feature/top");
         git("commit", "--allow-empty", "-m", "Build the upper stack layer");
-        String source = head();
         git("switch", "main");
         git("commit", "--allow-empty", "-m", "Advance primary before GitHub tests the stack");
         annotate("v2.0.0");
@@ -489,53 +525,7 @@ class ProjectVersionConventionPluginFunctionalTest {
         git("branch", "-D", "main", "feature/base", "feature/top");
         ciEnvironment = githubPullRequest("47", "feature/base", "feature/top", built);
 
-        var runner = cachedVersionRunner("printVersion");
-        assertCachedOutput(runner, "Configuration cache entry stored.", "2.1.0-dev.pr.47+" + built);
-        assertCachedOutput(runner, "Reusing configuration cache.", "2.1.0-dev.pr.47+" + built);
-        assertPreflightFailure("Pull request builds are development-only");
-        assertFinalBuildFailure("Pull request builds are development-only", finalInputs(built, "main", "2.1.0"));
-
-        git("update-ref", "refs/remotes/pull/47/merge", built);
-        var validEnvironment = runner.getEnvironment();
-        var syntheticAlias = new HashMap<>(validEnvironment);
-        syntheticAlias.put("GITHUB_BASE_REF", "47/merge");
-        assertCacheRejected(runner.withEnvironment(syntheticAlias), "no direct remote-tracking ref for branch '47/merge'");
-        runner.withEnvironment(validEnvironment);
-
-        git("update-ref", "refs/remotes/mirror/feature/base", source);
-        assertCacheRejected(runner, "conflicting ref tips for branch 'feature/base'");
-        git("update-ref", "-d", "refs/remotes/mirror/feature/base");
-        git("update-ref", "-d", "refs/remotes/origin/feature/base");
-        assertCacheRejected(runner, "no direct remote-tracking ref for branch 'feature/base'");
-        String movedTarget = git("commit-tree", "HEAD^{tree}", "-p", target, "-m", "Advance the lower layer").trim();
-        git("update-ref", "refs/remotes/origin/feature/base", movedTarget);
-        assertCacheRejected(runner, "cumulative merge does not bind the exact target tip");
-        git("update-ref", "refs/remotes/origin/feature/base", target);
-        git("branch", "feature/base", source);
-        assertCacheRejected(runner, "local branch 'feature/base' is not on the first-parent history");
-        git("branch", "-D", "feature/base");
-
-        git("update-ref", "refs/remotes/origin/release/2.0.x", testedPrimary);
-        assertCacheRejected(runner, "must have a unique nearest first-parent lifecycle fork");
-        git("update-ref", "-d", "refs/remotes/origin/release/2.0.x");
-
-        String unrelated = git("commit-tree", "HEAD^{tree}", "-p", testedPrimary,
-            "-m", "Unrelated branch from primary").trim();
-        String sameTreePredecessor = git("commit-tree", "HEAD^{tree}", "-p", testedPrimary, "-p", unrelated,
-            "-m", "Same tree with an unrelated second parent").trim();
-        String wrongTarget = git("commit-tree", "HEAD^{tree}", "-p", sameTreePredecessor, "-p", source,
-            "-m", "Cumulative merge with an unrelated predecessor").trim();
-        git("switch", "--detach", wrongTarget);
-        ciEnvironment = githubPullRequest("47", "feature/base", "feature/top", wrongTarget);
-        assertVersionFailure("GitHub build context", "cumulative merge does not bind the exact target tip");
-
-        String offLinePredecessor = git("commit-tree", "HEAD^{tree}", "-p", unrelated, "-p", target,
-            "-m", "Previous PR uses an unverified trunk").trim();
-        String wrongTrunk = git("commit-tree", "HEAD^{tree}", "-p", offLinePredecessor, "-p", source,
-            "-m", "Cumulative merge into the unverified trunk").trim();
-        git("switch", "--detach", wrongTrunk);
-        ciEnvironment = githubPullRequest("47", "feature/base", "feature/top", wrongTrunk);
-        assertVersionFailure("GitHub build context", "cumulative merge's tested lifecycle revision");
+        assertVersionFailure("GitHub build context", "merge's first parent is not on the first-parent history");
     }
 
     @Test
