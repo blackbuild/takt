@@ -13,7 +13,7 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.TreeMap;
-import java.util.function.BiPredicate;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -38,7 +38,7 @@ final class VersionHistory {
     private final String exactRelease;
     private final String primaryBranch;
     private final List<String> firstParents;
-    private final BiPredicate<String, String> isOnMaintenanceHistory;
+    private final BiConsumer<String, String> requireMaintenanceOwnership;
 
     static boolean isLine(String branch, String primaryBranch) {
         return branch.equals(primaryBranch) || isMaintenanceBranch(branch);
@@ -49,10 +49,10 @@ final class VersionHistory {
     }
 
     VersionHistory(List<String> firstParents, List<GitTag> tags, String primaryBranch,
-                   BiPredicate<String, String> isOnMaintenanceHistory) {
+                   BiConsumer<String, String> requireMaintenanceOwnership) {
         this.primaryBranch = primaryBranch;
         this.firstParents = firstParents;
-        this.isOnMaintenanceHistory = isOnMaintenanceHistory;
+        this.requireMaintenanceOwnership = requireMaintenanceOwnership;
         tip = firstParents.size() - 1;
         head = firstParents.get(0);
         localTags = tags;
@@ -86,7 +86,7 @@ final class VersionHistory {
     }
 
     VersionHistory onPath(List<String> firstParents) {
-        return new VersionHistory(firstParents, localTags, primaryBranch, isOnMaintenanceHistory);
+        return new VersionHistory(firstParents, localTags, primaryBranch, requireMaintenanceOwnership);
     }
 
     private void validateCutoverAnchor() {
@@ -314,8 +314,15 @@ final class VersionHistory {
         // The preceding final supplies the implicit candidate anchor, whose distance was already checked.
         var preceding = events.lowerEntry(position);
         VersionTag previousFinal = preceding == null ? null : preceding.getValue().tags.get(Kind.FINAL);
-        return previousFinal != null && previousFinal.core().next(true).equals(finalTag.core())
-            && isOnMaintenanceHistory.test(finalTag.core().line(), firstParents.get(tip - position));
+        if (previousFinal == null || !previousFinal.core().next(true).equals(finalTag.core())) {
+            return false;
+        }
+        try {
+            requireMaintenanceOwnership.accept(finalTag.core().line(), firstParents.get(tip - position));
+        } catch (GradleException failure) {
+            throw new GradleException(backwardFinalMessage(state, finalTag) + " " + failure.getMessage(), failure);
+        }
+        return true;
     }
 
     private State advanceLine(State state, int position, Events event, boolean maintenance, boolean keepFinalCore) {
@@ -338,8 +345,12 @@ final class VersionHistory {
 
     private void validateFinalCore(State state, VersionTag finalTag) {
         if (finalTag.core().compareTo(state.core()) < 0) {
-            throw invalid(finalTag.name(), "moves the active core backward from " + state.core());
+            throw new GradleException(backwardFinalMessage(state, finalTag));
         }
+    }
+
+    private static String backwardFinalMessage(State state, VersionTag finalTag) {
+        return "Tag '" + finalTag.name() + "' moves the active core backward from " + state.core() + ".";
     }
 
     private State transition(State state, VersionTag tag, int position, boolean advanceCoreAtCut) {

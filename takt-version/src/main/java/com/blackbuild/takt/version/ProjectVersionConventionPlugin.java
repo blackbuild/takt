@@ -292,7 +292,7 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
 
     private VersionHistory versionHistory(Project project, List<String> path, String primaryBranch) {
         return new VersionHistory(path, observeTags(project), primaryBranch,
-            (line, commit) -> Git.isOnEveryFirstParentPath(project, line, commit));
+            (line, commit) -> Git.requireMaintenanceOwnership(project, line, commit));
     }
 
     private List<VersionHistory.GitTag> observeTags(Project project) {
@@ -311,10 +311,7 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
             if (annotated && fields[4].equals("commit")) {
                 commit = fields[5];
             } else if (annotated && fields[4].equals("tag")) {
-                ExecOutput peeled = tryGit(project, "rev-parse", "--verify", fields[0] + "^{commit}");
-                if (peeled.getResult().get().getExitValue() == 0) {
-                    commit = peeled.getStandardOutput().getAsText().get().trim();
-                }
+                commit = Git.peelToCommit(project, fields[3]);
             }
             if (commit == null && name.equals(VersionHistory.POLICY_TAG)) {
                 throw new GradleException("Tag '" + name + "' must peel to a commit.");

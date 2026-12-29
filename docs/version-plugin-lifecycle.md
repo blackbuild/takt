@@ -183,10 +183,19 @@ creating and protecting the tags and rolling out the change under Engineering Ba
 The primary lifecycle can continue through a maintenance final that would otherwise move its active core backward.
 The previous first-parent version event must include the final for the immediately preceding patch, and the shared
 commit must carry the annotated patch RC and final without a stage anchor. The RC must satisfy the usual distance
-check from the preceding final. A direct local or remote-tracking ref for the matching `release/<major>.<minor>.x`
-must contain the shared commit on its first-parent history. Every direct ref for that line must agree about the
-shared commit, even if their tips have advanced at different rates. Missing or contradictory ownership evidence
-leaves the backward-final validation in force.
+check from the preceding final. At least one direct ref for the matching `release/<major>.<minor>.x` must contain
+the shared commit on its first-parent history. An active maintenance line supplies a local branch or remote-tracking
+ref. A retired line supplies an archive tag. When these refs coexist or have advanced at different rates, every
+direct ref must still contain the shared commit on its first-parent history. Missing, invalid, or contradictory
+ownership evidence leaves the backward-final validation in force.
+
+Before retiring a maintenance branch such as `refs/heads/release/0.2.x`, its owner creates and verifies a direct,
+annotated `refs/tags/release/0.2.x` at the final branch tip. The archive must peel to a commit and remain available
+as protected, immutable evidence in checkouts that evaluate the shared history. Use fully qualified ref names while
+the branch and tag coexist. The archive supplies historical ownership only. Release tags and stage anchors supply
+version events. Exact release identities come from eligible annotated release tags. Checkout context, feature
+inheritance, PR target selection, and release preflight use their existing branch and event evidence. Takt reads the
+local refs. The repository owner creates and protects the archive, verifies its target, and retires the branch.
 
 For example, `v0.2.0` starts the `0.3.0` development cycle on `main`. If the next first-parent commit is on both
 `main` and `release/0.2.x` and carries `v0.2.1-rc.1` and `v0.2.1`, that patch leaves the primary development

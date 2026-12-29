@@ -10,6 +10,7 @@ import org.gradle.process.ExecOutput;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 
 final class Git {
@@ -106,22 +107,63 @@ final class Git {
         arguments.addAll(List.of(patterns));
         return gitLines(project, arguments.toArray(String[]::new)).stream().map(row -> {
             String[] fields = row.split("\t", -1);
-            return new Ref(fields[0], !fields[1].isEmpty(), fields[2].equals("commit"), fields[3]);
+            return new Ref(fields[0], !fields[1].isEmpty(), fields[2], fields[3]);
         }).toList();
     }
 
-    static boolean isOnEveryFirstParentPath(Project project, String branch, String commit) {
-        var matching = refs(project, HEADS, REMOTES).stream()
-            .filter(ref -> !ref.symbolic() && branch.equals(ref.branchName())).toList();
-        return !matching.isEmpty() && matching.stream().allMatch(Ref::pointsToCommit)
-            && matching.stream().map(Ref::tip).distinct()
-                .allMatch(tip -> gitLines(project, "rev-list", "--first-parent", tip).contains(commit));
+    static void requireMaintenanceOwnership(Project project, String branch, String commit) {
+        String archive = TAGS + branch;
+        var matching = refs(project, HEADS, REMOTES, archive).stream()
+            .filter(ref -> archive.equals(ref.name()) || (!ref.symbolic() && branch.equals(ref.branchName()))).toList();
+        if (matching.isEmpty()) {
+            throw new GradleException("No maintenance ownership evidence for '" + branch + "'. Supply a direct branch ref "
+                + "or the annotated archive '" + archive + "'.");
+        }
+        var checkedTips = new HashSet<String>();
+        for (Ref ref : matching) {
+            String tip;
+            if (archive.equals(ref.name())) {
+                tip = maintenanceArchiveTip(project, ref);
+            } else {
+                if (!ref.pointsToCommit()) {
+                    throw new GradleException("Maintenance ref '" + ref.name() + "' must point directly to a commit.");
+                }
+                tip = ref.tip();
+            }
+            if (checkedTips.add(tip) && !gitLines(project, "rev-list", "--first-parent", tip).contains(commit)) {
+                throw new GradleException("Maintenance ref '" + ref.name() + "' does not contain " + commit
+                    + " on its first-parent history.");
+            }
+        }
     }
 
-    record Ref(String name, boolean symbolic, boolean pointsToCommit, String tip) {
+    private static String maintenanceArchiveTip(Project project, Ref ref) {
+        if (ref.symbolic() || !ref.objectType().equals("tag")) {
+            throw new GradleException("Maintenance archive '" + ref.name() + "' must be a direct annotated tag.");
+        }
+        String commit = peelToCommit(project, ref.tip());
+        if (commit == null) {
+            throw new GradleException("Maintenance archive '" + ref.name() + "' must peel to a commit.");
+        }
+        return commit;
+    }
+
+    static String peelToCommit(Project project, String objectId) {
+        ExecOutput peeled = tryGit(project, "rev-parse", "--verify", objectId + "^{commit}");
+        return peeled.getResult().get().getExitValue() == 0 ? peeled.getStandardOutput().getAsText().get().trim() : null;
+    }
+
+    record Ref(String name, boolean symbolic, String objectType, String tip) {
+        boolean pointsToCommit() {
+            return objectType.equals("commit");
+        }
+
         String branchName() {
-            int start = name.startsWith(HEADS) ? HEADS.length() : name.indexOf('/', REMOTES.length()) + 1;
-            return start == 0 ? null : name.substring(start);
+            if (name.startsWith(HEADS)) {
+                return name.substring(HEADS.length());
+            }
+            int delimiter = name.startsWith(REMOTES) ? name.indexOf('/', REMOTES.length()) : -1;
+            return delimiter < 0 ? null : name.substring(delimiter + 1);
         }
     }
 }
