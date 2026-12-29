@@ -292,7 +292,7 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
 
     private VersionHistory versionHistory(Project project, List<String> path, String primaryBranch) {
         return new VersionHistory(path, observeTags(project), primaryBranch,
-            (line, commit) -> Git.hasConsistentFirstParentRef(project, line, commit));
+            (line, commit) -> Git.isOnEveryFirstParentPath(project, line, commit));
     }
 
     private List<VersionHistory.GitTag> observeTags(Project project) {

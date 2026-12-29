@@ -54,7 +54,7 @@ tag SHA after confirming both are on the path and the anchor is at or before the
 reaches `v1.9.0` during replay.
 
 For a [maintenance patch on shared history](version-plugin-lifecycle.md#a-maintenance-patch-on-shared-first-parent-history),
-check that the direct refs for its maintenance line agree and that the tagged commit is on the line's first-parent path.
+check that the tagged commit is on the first-parent path of every direct ref for its maintenance line.
 
 ## Choose a recovery with the repository maintainer
 

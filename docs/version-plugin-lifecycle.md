@@ -184,8 +184,9 @@ The primary lifecycle can continue through a maintenance final that would otherw
 The previous first-parent version event must include the final for the immediately preceding patch, and the shared
 commit must carry the annotated patch RC and final without a stage anchor. The RC must satisfy the usual distance
 check from the preceding final. A direct local or remote-tracking ref for the matching `release/<major>.<minor>.x`
-must contain the shared commit on its first-parent history. If multiple direct refs supply that line, their tips
-must agree. Missing or contradictory ownership evidence leaves the backward-final validation in force.
+must contain the shared commit on its first-parent history. Every direct ref for that line must agree about the
+shared commit, even if their tips have advanced at different rates. Missing or contradictory ownership evidence
+leaves the backward-final validation in force.
 
 For example, `v0.2.0` starts the `0.3.0` development cycle on `main`. If the next first-parent commit is on both
 `main` and `release/0.2.x` and carries `v0.2.1-rc.1` and `v0.2.1`, that patch leaves the primary development

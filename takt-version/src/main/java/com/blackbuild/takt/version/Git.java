@@ -110,15 +110,12 @@ final class Git {
         }).toList();
     }
 
-    static boolean hasConsistentFirstParentRef(Project project, String branch, String commit) {
+    static boolean isOnEveryFirstParentPath(Project project, String branch, String commit) {
         var matching = refs(project, HEADS, REMOTES).stream()
             .filter(ref -> !ref.symbolic() && branch.equals(ref.branchName())).toList();
-        if (matching.isEmpty()) {
-            return false;
-        }
-        String tip = matching.get(0).tip();
-        return matching.stream().allMatch(ref -> ref.pointsToCommit() && tip.equals(ref.tip()))
-            && gitLines(project, "rev-list", "--first-parent", tip).contains(commit);
+        return !matching.isEmpty() && matching.stream().allMatch(Ref::pointsToCommit)
+            && matching.stream().map(Ref::tip).distinct()
+                .allMatch(tip -> gitLines(project, "rev-list", "--first-parent", tip).contains(commit));
     }
 
     record Ref(String name, boolean symbolic, boolean pointsToCommit, String tip) {

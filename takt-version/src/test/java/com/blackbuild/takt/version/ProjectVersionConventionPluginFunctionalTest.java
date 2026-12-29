@@ -573,18 +573,6 @@ class ProjectVersionConventionPluginFunctionalTest {
         }
         mergeIntoDetachedTarget(cumulative ? head() : target, "feature/top");
         String built = head();
-        if (!cumulative) {
-            ciEnvironment = githubPullRequest("42", "feature/base", "feature/top", built);
-            assertVersionFailure("GitHub build context", "must have a unique nearest first-parent lifecycle fork");
-
-            for (String line : List.of("main", "release/0.2.x")) {
-                String tip = git("commit-tree", "HEAD^{tree}", "-p", shared, "-m", "Advance " + line).trim();
-                git("branch", "-f", line, tip);
-                git("update-ref", "refs/remotes/origin/" + line, tip);
-            }
-            assertVersionFailure("GitHub build context", "must have a unique nearest first-parent lifecycle fork");
-        }
-
         ciEnvironment = new HashMap<>(githubPullRequest("42", "main", "feature/top", built));
         Path payload = toolsDirectory.resolve("github-event.json");
         String event = """
@@ -603,6 +591,18 @@ class ProjectVersionConventionPluginFunctionalTest {
 
         Files.writeString(payload, event.replace("\"ref\": \"main\"", "\"ref\": \"release/0.2.x\""));
         assertVersionFailure("GitHub build context", "stack.base.ref must match GITHUB_BASE_REF");
+
+        if (!cumulative) {
+            ciEnvironment = githubPullRequest("42", "feature/base", "feature/top", built);
+            assertVersionFailure("GitHub build context", "must have a unique nearest first-parent lifecycle fork");
+
+            for (String line : List.of("main", "release/0.2.x")) {
+                String tip = git("commit-tree", "HEAD^{tree}", "-p", shared, "-m", "Advance " + line).trim();
+                git("branch", "-f", line, tip);
+                git("update-ref", "refs/remotes/origin/" + line, tip);
+            }
+            assertVersionFailure("GitHub build context", "must have a unique nearest first-parent lifecycle fork");
+        }
     }
 
     @Test
@@ -618,6 +618,10 @@ class ProjectVersionConventionPluginFunctionalTest {
     @Test
     void requiresConsistentFirstParentRefEvidenceForTheSharedMaintenanceFinal() throws Exception {
         String shared = sharedMaintenanceFinal();
+        String advanced = git("commit-tree", "HEAD^{tree}", "-p", shared, "-m", "Advance maintenance tracking").trim();
+        git("update-ref", "refs/remotes/origin/release/0.2.x", advanced);
+        assertVersion("0.2.1");
+
         String previous = git("rev-parse", "HEAD^").trim();
         git("update-ref", "refs/remotes/mirror/release/0.2.x", previous);
         assertVersionFailure("Tag 'v0.2.1'", "moves the active core backward from 0.3.0");

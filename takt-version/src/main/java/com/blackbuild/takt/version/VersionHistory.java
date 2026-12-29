@@ -38,7 +38,7 @@ final class VersionHistory {
     private final String exactRelease;
     private final String primaryBranch;
     private final List<String> firstParents;
-    private final BiPredicate<String, String> maintenanceFirstParent;
+    private final BiPredicate<String, String> isOnMaintenanceHistory;
 
     static boolean isLine(String branch, String primaryBranch) {
         return branch.equals(primaryBranch) || isMaintenanceBranch(branch);
@@ -49,10 +49,10 @@ final class VersionHistory {
     }
 
     VersionHistory(List<String> firstParents, List<GitTag> tags, String primaryBranch,
-                   BiPredicate<String, String> maintenanceFirstParent) {
+                   BiPredicate<String, String> isOnMaintenanceHistory) {
         this.primaryBranch = primaryBranch;
         this.firstParents = firstParents;
-        this.maintenanceFirstParent = maintenanceFirstParent;
+        this.isOnMaintenanceHistory = isOnMaintenanceHistory;
         tip = firstParents.size() - 1;
         head = firstParents.get(0);
         localTags = tags;
@@ -86,7 +86,7 @@ final class VersionHistory {
     }
 
     VersionHistory onPath(List<String> firstParents) {
-        return new VersionHistory(firstParents, localTags, primaryBranch, maintenanceFirstParent);
+        return new VersionHistory(firstParents, localTags, primaryBranch, isOnMaintenanceHistory);
     }
 
     private void validateCutoverAnchor() {
@@ -315,7 +315,7 @@ final class VersionHistory {
         var preceding = events.lowerEntry(position);
         VersionTag previousFinal = preceding == null ? null : preceding.getValue().tags.get(Kind.FINAL);
         return previousFinal != null && previousFinal.core().next(true).equals(finalTag.core())
-            && maintenanceFirstParent.test(finalTag.core().line(), firstParents.get(tip - position));
+            && isOnMaintenanceHistory.test(finalTag.core().line(), firstParents.get(tip - position));
     }
 
     private State advanceLine(State state, int position, Events event, boolean maintenance, boolean keepFinalCore) {
