@@ -561,10 +561,10 @@ class ProjectVersionConventionPluginFunctionalTest {
         Files.writeString(payload, event.replace(source, target));
         assertCacheRejected(runner, "head.ref and head.sha must match");
         Files.writeString(payload, event.replace(target, target.substring(0, 12)));
-        assertCacheRejected(runner, "base.sha must match the tested predecessor's full second-parent SHA");
+        assertCacheRejected(runner, "base.sha must be a full Git commit SHA");
         // The same checkout could be a direct event against this predecessor before the raw target was reset.
         Files.writeString(payload, event.replace(target, lowerMerge));
-        assertCacheRejected(runner, "base.sha must match the tested predecessor's full second-parent SHA");
+        assertCacheRejected(runner, "base.sha must be on both the target tracking and upper source first-parent histories");
         Files.writeString(payload, event.replace("\"number\": 47", "\"number\": 48, \"number\": 47"));
         assertCacheRejected(runner, "must contain one valid JSON pull_request event object");
         Files.writeString(payload, event.replace("\"number\": 47", "\"n\\" + "u0075mber\": 48, \"number\": 47"));
@@ -596,7 +596,76 @@ class ProjectVersionConventionPluginFunctionalTest {
         assertCacheRejected(runner, "base.sha must be on both the target tracking and upper source first-parent histories");
         git("update-ref", "refs/remotes/origin/feature/base", target);
         git("update-ref", "refs/remotes/origin/main", testedPrimary + "^");
-        assertCacheRejected(runner, "merge's first parent is not on the first-parent history");
+        assertCacheRejected(runner, "cumulative stack's first-parent path must extend the tracked trunk");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"3, false, 1.3.0", "4, true, 2.1.0"})
+    void versionsANativeStackWithTheTrunkInTheRunnerBaseRef(int position, boolean cumulative, String core) throws Exception {
+        initialize("main");
+        annotate("v1.2.3");
+        for (int layer = 1; layer <= position; layer++) {
+            git("switch", "-c", "layer-" + layer);
+            git("commit", "--allow-empty", "-m", "Build raw layer " + layer);
+        }
+        String sourceBranch = "layer-" + position;
+        String source = head();
+        String targetBranch = "layer-" + (position - 1);
+        String target = git("rev-parse", targetBranch).trim();
+        git("update-ref", "refs/remotes/origin/" + targetBranch, target);
+
+        git("switch", "main");
+        git("commit", "--allow-empty", "-m", "Advance the trunk before running native CI");
+        annotate("v2.0.0");
+        String testedTrunk = head();
+        String firstParent = target;
+        if (cumulative) {
+            firstParent = testedTrunk;
+            for (int layer = 1; layer < position; layer++) {
+                mergeIntoDetachedTarget(firstParent, "layer-" + layer);
+                firstParent = head();
+            }
+        }
+        mergeIntoDetachedTarget(firstParent, sourceBranch);
+        String built = head();
+
+        git("switch", "main");
+        git("commit", "--allow-empty", "-m", "Advance the trunk after running native CI");
+        annotate("v3.0.0");
+        git("update-ref", "refs/remotes/origin/main", head());
+        git("switch", "--detach", built);
+        Path payload = toolsDirectory.resolve("github-event.json");
+        Files.writeString(payload, """
+            {
+                "number": 47,
+                "pull_request": {
+                    "base": {"ref": "%s", "sha": "%s"},
+                    "head": {"ref": "%s", "sha": "%s"},
+                    "stack": {"base": {"ref": "main"}, "position": %d, "size": 4}
+                }
+            }
+            """.formatted(targetBranch, target, sourceBranch, source, position));
+        ciEnvironment = new HashMap<>(githubPullRequest("47", "main", sourceBranch, built));
+        ciEnvironment.put(EVENT_PATH_ENV, payload.toString());
+
+        assertVersion(core + "-dev.pr.47+" + built);
+
+        if (cumulative) {
+            String repeatedLayer = git("commit-tree", "HEAD^{tree}", "-p", testedTrunk, "-p", target,
+                "-m", "Repeat the raw target in an earlier predecessor").trim();
+            String previous = git("commit-tree", "HEAD^{tree}", "-p", repeatedLayer, "-p", target,
+                "-m", "Use the same raw target as the immediate predecessor's second parent").trim();
+            String invalidMerge = git("commit-tree", "HEAD^{tree}", "-p", previous, "-p", source,
+                "-m", "Test the invalid predecessor chain").trim();
+            git("switch", "--detach", invalidMerge);
+            ciEnvironment.put("GITHUB_SHA", invalidMerge);
+            assertVersionFailure("GitHub build context", "two-parent merges of successively earlier target first-parent commits");
+        } else {
+            String unrelatedTrunk = git("commit-tree", "HEAD^{tree}", "-m", "Unrelated trunk").trim();
+            git("branch", "-f", "main", unrelatedTrunk);
+            git("update-ref", "refs/remotes/origin/main", unrelatedTrunk);
+            assertVersionFailure("GitHub build context", "native stack target has no first-parent fork with the stack trunk");
+        }
     }
 
     @Test

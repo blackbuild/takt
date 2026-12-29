@@ -7,8 +7,10 @@ import org.gradle.api.Project;
 import org.gradle.api.provider.ProviderFactory;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import static com.blackbuild.takt.version.Git.HEADS;
@@ -265,29 +267,56 @@ final class CiBuildContext {
         if (testedTargetIndex >= 0) {
             return trackingHistory.subList(testedTargetIndex, trackingHistory.size());
         }
-        String[] predecessor = commitAndParents(project, merge[1]);
         String directDiagnostic = "the merge's first parent is not on the first-parent history of the tracking ref "
             + "for target '" + branch + "'.";
-        int testedTrunkIndex = predecessor.length == 3 ? trackingHistory.indexOf(predecessor[1]) : -1;
-        if (testedTrunkIndex < 0) {
-            throw invalid(directDiagnostic);
-        }
         String eventPath = environment(project.getProviders(), GitHubStackEvent.PATH_ENV);
         if (eventPath == null) {
-            throw invalid(directDiagnostic + " A cumulative checkout requires GITHUB_EVENT_PATH.");
+            throw invalid(directDiagnostic + " A native stack checkout requires GITHUB_EVENT_PATH.");
         }
         String testedSourceSha = merge[2];
-        String testedTargetSha = predecessor[2];
-        String target = GitHubStackEvent.readTargetBranch(project, eventPath, requestId, branch,
-            sourceBranch, testedSourceSha, testedTargetSha);
-        var targetRefs = selectRefs(candidates, target, null, true);
-        var immediateTargetHistory = trackingHistory(project, target, targetRefs, null);
-        if (!immediateTargetHistory.contains(testedTargetSha)
+        var target = GitHubStackEvent.read(project, eventPath, requestId, branch, sourceBranch, testedSourceSha);
+        String testedTargetSha = target.sha();
+        var targetRefs = selectRefs(candidates, target.branch(), null, true);
+        var immediateTargetHistory = trackingHistory(project, target.branch(), targetRefs, null);
+        int targetIndex = immediateTargetHistory.indexOf(testedTargetSha);
+        if (targetIndex < 0
             || !gitLines(project, "rev-list", "--first-parent", testedSourceSha).contains(testedTargetSha)) {
-            throw invalid("cumulative pull_request base.sha must be on both the target tracking "
+            throw invalid("native stack pull_request base.sha must be on both the target tracking "
                 + "and upper source first-parent histories.");
         }
+        Set<String> trunkCommits = new HashSet<>(trackingHistory);
+        String testedTrunk;
+        if (merge[1].equals(testedTargetSha)) {
+            // A native stack can use the raw target as the merge's first parent while reporting the trunk in the runner.
+            testedTrunk = immediateTargetHistory.subList(targetIndex, immediateTargetHistory.size()).stream()
+                .filter(trunkCommits::contains)
+                .findFirst()
+                .orElseThrow(() -> invalid("the native stack target has no first-parent fork with the stack trunk."));
+        } else {
+            String[] predecessor = commitAndParents(project, merge[1]);
+            if (predecessor.length != 3 || !predecessor[2].equals(testedTargetSha)) {
+                throw invalid("native stack pull_request base.sha must match the checkout's first parent "
+                    + "or the tested predecessor's second parent.");
+            }
+            testedTrunk = cumulativeStackTrunk(project, predecessor[1], trunkCommits, immediateTargetHistory, targetIndex);
+        }
+        int testedTrunkIndex = trackingHistory.indexOf(testedTrunk);
         return trackingHistory.subList(testedTrunkIndex, trackingHistory.size());
+    }
+
+    private static String cumulativeStackTrunk(Project project, String predecessorBase, Set<String> trunkCommits,
+                                               List<String> targetHistory, int targetIndex) {
+        while (!trunkCommits.contains(predecessorBase)) {
+            String[] parents = commitAndParents(project, predecessorBase);
+            int earlierTarget = parents.length == 3 ? targetHistory.indexOf(parents[2]) : -1;
+            if (earlierTarget <= targetIndex) {
+                throw invalid("the cumulative stack's first-parent path must extend the tracked trunk "
+                    + "through two-parent merges of successively earlier target first-parent commits.");
+            }
+            targetIndex = earlierTarget;
+            predecessorBase = parents[1];
+        }
+        return predecessorBase;
     }
 
     private static String[] commitAndParents(Project project, String commit) {

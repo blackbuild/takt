@@ -226,9 +226,9 @@ For `GITHUB_EVENT_NAME=pull_request`, the reader requires `GITHUB_REF=refs/pull/
 decimal ID without leading zeros, literal branch names in `GITHUB_BASE_REF` and `GITHUB_HEAD_REF`, and the
 full event merge SHA in `GITHUB_SHA`.
 
-Any supplied `referenceBranch` must match the target in `GITHUB_BASE_REF`. At least one direct branch tracking
-ref must be present for that target, such as `refs/remotes/origin/<target>` from a full Actions checkout.
-All direct target tracking refs must agree on their tip. A direct local target branch is
+Any supplied `referenceBranch` must match `GITHUB_BASE_REF`. At least one direct branch tracking
+ref must be present for that branch, such as `refs/remotes/origin/<branch>` from a full Actions checkout.
+All direct tracking refs for a branch must agree on their tip. A direct local branch is
 compatible when its tip is on that tracking tip's first-parent history.
 For feature targets, use tracking refs outside the `refs/remotes/pull/<id>/head` and
 `refs/remotes/pull/<id>/merge` paths reserved by the GitHub checkout.
@@ -236,16 +236,19 @@ For feature targets, use tracking refs outside the `refs/remotes/pull/<id>/head`
 - For the default GitHub merge checkout, leave `TAKT_GITHUB_PR_HEAD_SHA` unset. HEAD must match `GITHUB_SHA`
   and have exactly two parents. The merge's first parent must be on the target tip's first-parent history.
   The lifecycle core comes from the tested parent, even if the target tracking ref has advanced.
-- A cumulative stack test merge can have an earlier synthetic test merge as its first parent.
-  GitHub sets `GITHUB_BASE_REF` to the stack trunk in this form. Takt reads the existing
-  `GITHUB_EVENT_PATH` file to verify the PR number and trunk, the immediate target in
-  `pull_request.base`, and the upper source in `pull_request.head`. The preceding two-parent
-  merge's first parent must be on the trunk tracking ref's first-parent history. Its second
-  parent must be the event's full base SHA and appear on both the immediate target tracking
-  history and the upper source's first-parent history. The upper merge's second parent must
-  match the event head SHA and its source name must match `GITHUB_HEAD_REF`.
-  The tested trunk revision supplies the lifecycle core even after the trunk advances.
-  A supplied `referenceBranch` still asserts the checkout's `GITHUB_BASE_REF`.
+- In a native stack, GitHub can set `GITHUB_BASE_REF` to the stack trunk and record the
+  immediate PR target separately in `pull_request.base`. If the checkout's first parent
+  is outside the trunk tracking history, Takt reads `GITHUB_EVENT_PATH` to verify the PR
+  number, trunk, raw target and upper source. The raw target SHA must be on both its
+  branch's direct tracking first-parent history and the upper source's first-parent
+  history. The checkout's second parent and `GITHUB_HEAD_REF` must match the event's head.
+  - When the checkout's first parent is the raw target, the tested revision is the
+    raw target's closest shared first-parent commit with the tracked trunk.
+  - When the checkout's first parent is an earlier synthetic merge, its second parent
+    must be the raw target. Takt follows the preceding synthetic merges back to the
+    tracked trunk. Each step must have two parents and integrate a successively earlier
+    commit on the raw target's first-parent history.
+  The lifecycle core comes from the verified revision even after the trunk advances.
 - When a workflow deliberately checks out the pull request source, set the environment variable
   `TAKT_GITHUB_PR_HEAD_SHA` to `${{ github.event.pull_request.head.sha }}`. It must equal the full actual
   HEAD SHA and differ from `GITHUB_SHA`. The event merge object may be absent from the checkout.

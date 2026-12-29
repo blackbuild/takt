@@ -21,7 +21,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-final class GitHubStackEvent {
+record GitHubStackEvent(String branch, String sha) {
 
     static final String PATH_ENV = "GITHUB_EVENT_PATH";
     private static final Pattern JSON_TOKEN = Pattern.compile(
@@ -30,34 +30,31 @@ final class GitHubStackEvent {
             + "|true|false|null|[{}\\[\\]:,])");
     private static final Pattern JSON_WHITESPACE = Pattern.compile("[ \\r\\n\\t]*");
 
-    private GitHubStackEvent() {
-    }
-
-    static String readTargetBranch(Project project, String eventPath, String id, String trunk,
-                                   String sourceRef, String sourceSha, String targetSha) {
+    static GitHubStackEvent read(Project project, String eventPath, String id, String trunk,
+                                 String sourceRef, String sourceSha) {
         var event = readPullRequestEvent(project, eventPath);
         Object number = event.get("number");
         if (!(number instanceof Integer || number instanceof Long || number instanceof BigInteger)
             || !id.equals(number.toString())) {
-            throw invalid("cumulative pull_request event number must match GITHUB_REF.");
+            throw invalid("native stack pull_request event number must match GITHUB_REF.");
         }
         var request = object(event.get("pull_request"));
         var stack = object(request.get("stack"));
         if (!trunk.equals(object(stack.get("base")).get("ref"))) {
-            throw invalid("cumulative pull_request stack.base.ref must match GITHUB_BASE_REF.");
+            throw invalid("native stack pull_request stack.base.ref must match GITHUB_BASE_REF.");
         }
         var source = object(request.get("head"));
         if (!sourceRef.equals(source.get("ref")) || !sourceSha.equals(source.get("sha"))) {
-            throw invalid("cumulative pull_request head.ref and head.sha must match GITHUB_HEAD_REF and the merge's second parent.");
+            throw invalid("native stack pull_request head.ref and head.sha must match GITHUB_HEAD_REF and the merge's second parent.");
         }
         var target = object(request.get("base"));
         if (!(target.get("ref") instanceof String branch) || branch.equals(trunk) || !Git.isLiteralBranch(project, branch)) {
-            throw invalid("cumulative pull_request base.ref must name a literal target branch distinct from the stack trunk.");
+            throw invalid("native stack pull_request base.ref must name a literal target branch distinct from the stack trunk.");
         }
-        if (!targetSha.equals(target.get("sha"))) {
-            throw invalid("cumulative pull_request base.sha must match the tested predecessor's full second-parent SHA.");
+        if (!(target.get("sha") instanceof String sha) || sha.length() != sourceSha.length()) {
+            throw invalid("native stack pull_request base.sha must be a full Git commit SHA.");
         }
-        return branch;
+        return new GitHubStackEvent(branch, sha);
     }
 
     private static Map<?, ?> readPullRequestEvent(Project project, String eventPath) {
