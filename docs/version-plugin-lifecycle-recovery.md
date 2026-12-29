@@ -53,6 +53,9 @@ tag SHA after confirming both are on the path and the anchor is at or before the
 `2.3.0` followed by `v1.9.0` violates the forward-core rule. A later `stage/2.4.0/bump` still fails when Takt
 reaches `v1.9.0` during replay.
 
+For a [maintenance patch on shared history](version-plugin-lifecycle.md#a-maintenance-patch-on-shared-first-parent-history),
+check that the direct refs for its maintenance line agree and that the tagged commit is on the line's first-parent path.
+
 ## Choose a recovery with the repository maintainer
 
 To compare the local tag with the authoritative remote, inspect the direct object ID and any peeled target.

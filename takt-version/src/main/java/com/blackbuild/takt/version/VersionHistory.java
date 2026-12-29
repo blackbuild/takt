@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -36,6 +37,8 @@ final class VersionHistory {
     private final String head;
     private final String exactRelease;
     private final String primaryBranch;
+    private final List<String> firstParents;
+    private final BiPredicate<String, String> maintenanceFirstParent;
 
     static boolean isLine(String branch, String primaryBranch) {
         return branch.equals(primaryBranch) || isMaintenanceBranch(branch);
@@ -45,8 +48,11 @@ final class VersionHistory {
         return MAINTENANCE_BRANCH.matcher(branch).matches();
     }
 
-    VersionHistory(List<String> firstParents, List<GitTag> tags, String primaryBranch) {
+    VersionHistory(List<String> firstParents, List<GitTag> tags, String primaryBranch,
+                   BiPredicate<String, String> maintenanceFirstParent) {
         this.primaryBranch = primaryBranch;
+        this.firstParents = firstParents;
+        this.maintenanceFirstParent = maintenanceFirstParent;
         tip = firstParents.size() - 1;
         head = firstParents.get(0);
         localTags = tags;
@@ -77,6 +83,10 @@ final class VersionHistory {
         }
         validatePrereleaseHistory();
         exactRelease = selectExactRelease();
+    }
+
+    VersionHistory onPath(List<String> firstParents) {
+        return new VersionHistory(firstParents, localTags, primaryBranch, maintenanceFirstParent);
     }
 
     private void validateCutoverAnchor() {
@@ -281,6 +291,9 @@ final class VersionHistory {
                 throw invalid(event.first.name(), "does not match release line '" + line + "'");
             }
 
+            if ((primary || !ownLine) && isSharedMaintenanceFinal(state, position, event)) {
+                continue;
+            }
             // Inherited commits use the primary lifecycle until the matching handoff.
             ownLine |= matchingLine && event.establishesLine();
             boolean keepFinalCore = position == tip && finalAtHead == FinalAtHead.KEEP_CORE;
@@ -290,6 +303,19 @@ final class VersionHistory {
             throw new GradleException("Release line '" + line + "' has no matching cut anchor or final tag on its first-parent history.");
         }
         return state;
+    }
+
+    private boolean isSharedMaintenanceFinal(State state, int position, Events event) {
+        VersionTag finalTag = event.tags.get(Kind.FINAL);
+        if (finalTag == null || finalTag.core().compareTo(state.core()) >= 0
+            || !event.tags.containsKey(Kind.RELEASE_CANDIDATE) || !event.orderedAnchors().isEmpty()) {
+            return false;
+        }
+        // The preceding final supplies the implicit candidate anchor, whose distance was already checked.
+        var preceding = events.lowerEntry(position);
+        VersionTag previousFinal = preceding == null ? null : preceding.getValue().tags.get(Kind.FINAL);
+        return previousFinal != null && previousFinal.core().next(true).equals(finalTag.core())
+            && maintenanceFirstParent.test(finalTag.core().line(), firstParents.get(tip - position));
     }
 
     private State advanceLine(State state, int position, Events event, boolean maintenance, boolean keepFinalCore) {

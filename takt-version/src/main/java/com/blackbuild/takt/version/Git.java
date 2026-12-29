@@ -15,6 +15,7 @@ import java.util.List;
 final class Git {
 
     static final String HEADS = "refs/heads/";
+    static final String REMOTES = "refs/remotes/";
     static final String TAGS = "refs/tags/";
 
     private Git() {
@@ -109,6 +110,21 @@ final class Git {
         }).toList();
     }
 
+    static boolean hasConsistentFirstParentRef(Project project, String branch, String commit) {
+        var matching = refs(project, HEADS, REMOTES).stream()
+            .filter(ref -> !ref.symbolic() && branch.equals(ref.branchName())).toList();
+        if (matching.isEmpty()) {
+            return false;
+        }
+        String tip = matching.get(0).tip();
+        return matching.stream().allMatch(ref -> ref.pointsToCommit() && tip.equals(ref.tip()))
+            && gitLines(project, "rev-list", "--first-parent", tip).contains(commit);
+    }
+
     record Ref(String name, boolean symbolic, boolean pointsToCommit, String tip) {
+        String branchName() {
+            int start = name.startsWith(HEADS) ? HEADS.length() : name.indexOf('/', REMOTES.length()) + 1;
+            return start == 0 ? null : name.substring(start);
+        }
     }
 }
