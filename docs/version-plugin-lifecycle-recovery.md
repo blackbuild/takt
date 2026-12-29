@@ -64,6 +64,10 @@ git for-each-ref --format='%(refname) %(objecttype) %(objectname) %(symref)' \
 git rev-list --first-parent 'refs/tags/release/0.2.x^{commit}'
 ```
 
+If the ref listing omits an archive named in a diagnostic, check the exact name with
+`git symbolic-ref --quiet --no-recurse refs/tags/release/0.2.x`. A symbolic archive can be listed this way even when
+its target is missing. A valid archive is a direct annotated tag.
+
 For missing or conflicting evidence, have the repository owner verify the authoritative branch or archive tip, then
 restore or fetch the verified ref and its full history. Before deleting a finished maintenance branch, create and
 verify the protected archive at its final tip. Keep the published release tags and their identities intact.

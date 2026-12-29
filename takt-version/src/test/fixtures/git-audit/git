@@ -54,7 +54,7 @@ allow_git() {
     symbolic-ref)
       [ "$2" = --quiet ] &&
         { { [ "$#" -eq 3 ] && [ "$3" = HEAD ]; } ||
-          { [ "$#" -eq 4 ] && [ "$3" = --no-recurse ] && [ "$4" = HEAD ]; }; } ;;
+          { [ "$#" -eq 4 ] && [ "$3" = --no-recurse ] && { [ "$4" = HEAD ] || tag_ref "$4"; }; }; } ;;
     show-ref)
       [ "$#" -eq 5 ] && [ "$2" = --verify ] && [ "$3" = --quiet ] && [ "$4" = -- ] && branch_ref "$5" ;;
     show)

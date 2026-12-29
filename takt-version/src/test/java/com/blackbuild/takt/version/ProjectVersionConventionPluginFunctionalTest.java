@@ -688,6 +688,10 @@ class ProjectVersionConventionPluginFunctionalTest {
         assertVersionFailure(archive, "must be a direct annotated tag");
         git("symbolic-ref", "--delete", "refs/tags/release/0.2.x");
 
+        git("symbolic-ref", "refs/tags/release/0.2.x", "refs/tags/missing-archive-target");
+        assertVersionFailure(archive, "must be a direct annotated tag");
+        git("symbolic-ref", "--delete", "refs/tags/release/0.2.x");
+
         String blob = git("rev-parse", "HEAD:settings.gradle").trim();
         archiveMaintenance(blob);
         assertVersionFailure(archive, "must peel to a commit");

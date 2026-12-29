@@ -115,6 +115,9 @@ final class Git {
         String archive = TAGS + branch;
         var matching = refs(project, HEADS, REMOTES, archive).stream()
             .filter(ref -> archive.equals(ref.name()) || (!ref.symbolic() && branch.equals(ref.branchName()))).toList();
+        if (matching.stream().noneMatch(ref -> archive.equals(ref.name()))) {
+            checkUnlistedArchive(project, archive);
+        }
         if (matching.isEmpty()) {
             throw new GradleException("No maintenance ownership evidence for '" + branch + "'. Supply a direct branch ref "
                 + "or the annotated archive '" + archive + "'.");
@@ -137,15 +140,30 @@ final class Git {
         }
     }
 
+    private static void checkUnlistedArchive(Project project, String archive) {
+        // for-each-ref can omit a dangling symbolic ref.
+        int status = tryGit(project, "symbolic-ref", "--quiet", "--no-recurse", archive).getResult().get().getExitValue();
+        if (status == 0) {
+            throw invalidArchiveType(archive);
+        }
+        if (status != 1) {
+            throw new GradleException("Maintenance archive '" + archive + "' could not be read.");
+        }
+    }
+
     private static String maintenanceArchiveTip(Project project, Ref ref) {
         if (ref.symbolic() || !ref.objectType().equals("tag")) {
-            throw new GradleException("Maintenance archive '" + ref.name() + "' must be a direct annotated tag.");
+            throw invalidArchiveType(ref.name());
         }
         String commit = peelToCommit(project, ref.tip());
         if (commit == null) {
             throw new GradleException("Maintenance archive '" + ref.name() + "' must peel to a commit.");
         }
         return commit;
+    }
+
+    private static GradleException invalidArchiveType(String archive) {
+        return new GradleException("Maintenance archive '" + archive + "' must be a direct annotated tag.");
     }
 
     static String peelToCommit(Project project, String objectId) {
