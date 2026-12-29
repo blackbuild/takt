@@ -15,9 +15,9 @@ record BuildContext(String head, String physicalBranch, String logicalBranch, Ma
         return logicalBranch != null ? logicalBranch : physicalBranch;
     }
 
-    record PullRequest(String id, List<String> targetHistory) {
+    record PullRequest(String id, String lifecycleBranch, List<String> lifecycleHistory) {
         PullRequest {
-            targetHistory = List.copyOf(targetHistory);
+            lifecycleHistory = List.copyOf(lifecycleHistory);
         }
     }
 }

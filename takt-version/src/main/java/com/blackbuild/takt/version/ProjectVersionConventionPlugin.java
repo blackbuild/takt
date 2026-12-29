@@ -77,8 +77,8 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
         String branch = ciContext == null ? checkoutBranch(project, head, tagged) : ciContext.versionBranch();
         String cleanVersion;
         if (pullRequest != null) {
-            var targetHistory = new VersionHistory(pullRequest.targetHistory(), tags, primaryBranch);
-            String core = history.pullRequestCore(targetHistory, branch);
+            var lifecycleHistory = new VersionHistory(pullRequest.lifecycleHistory(), tags, primaryBranch);
+            String core = history.pullRequestCore(lifecycleHistory, pullRequest.lifecycleBranch());
             cleanVersion = core + "-dev.pr." + pullRequest.id() + "+" + head;
         } else if (branch == null || isLine(branch, primaryBranch)) {
             if (ciContext == null && branch != null && branch.equals(primaryBranch) && !tagged) {

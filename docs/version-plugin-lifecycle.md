@@ -226,14 +226,30 @@ For `GITHUB_EVENT_NAME=pull_request`, the reader requires `GITHUB_REF=refs/pull/
 decimal ID without leading zeros, literal branch names in `GITHUB_BASE_REF` and `GITHUB_HEAD_REF`, and the
 full event merge SHA in `GITHUB_SHA`.
 
-The target in `GITHUB_BASE_REF` must be the configured primary branch or a maintenance branch. Any supplied
-`referenceBranch` must match the target. At least one direct target tracking ref must be present in the
-checkout. All direct target tracking refs must agree on their tip. A direct local target branch is
+Any supplied `referenceBranch` must match `GITHUB_BASE_REF`. At least one direct branch tracking
+ref must be present for that branch, such as `refs/remotes/origin/<branch>` from a full Actions checkout.
+All direct tracking refs for a branch must agree on their tip. A direct local branch is
 compatible when its tip is on that tracking tip's first-parent history.
+For feature targets, use tracking refs outside the `refs/remotes/pull/<id>/head` and
+`refs/remotes/pull/<id>/merge` paths reserved by the GitHub checkout.
 
 - For the default GitHub merge checkout, leave `TAKT_GITHUB_PR_HEAD_SHA` unset. HEAD must match `GITHUB_SHA`
   and have exactly two parents. The merge's first parent must be on the target tip's first-parent history.
   The lifecycle core comes from the tested parent, even if the target tracking ref has advanced.
+- In a native stack, GitHub can set `GITHUB_BASE_REF` to the stack trunk and record the
+  immediate PR target separately in `pull_request.base`. If the checkout's first parent
+  is outside the trunk tracking history, Takt reads `GITHUB_EVENT_PATH` to verify the PR
+  number, trunk, raw target and upper source. The raw target SHA must be on its
+  branch's direct tracking first-parent history and must precede the upper source
+  on its first-parent history. The checkout's second parent and `GITHUB_HEAD_REF`
+  must match the event's head.
+  - When the checkout's first parent is the raw target, the tested revision is the
+    raw target's closest shared first-parent commit with the tracked trunk.
+  - When the checkout's first parent is an earlier synthetic merge, its second parent
+    must be the raw target. Takt follows the preceding synthetic merges back to the
+    tracked trunk. Each step must have two parents and integrate a successively earlier
+    commit on the raw target's first-parent history.
+  The lifecycle core comes from the verified revision even after the trunk advances.
 - When a workflow deliberately checks out the pull request source, set the environment variable
   `TAKT_GITHUB_PR_HEAD_SHA` to `${{ github.event.pull_request.head.sha }}`. It must equal the full actual
   HEAD SHA and differ from `GITHUB_SHA`. The event merge object may be absent from the checkout.
@@ -243,12 +259,19 @@ compatible when its tip is on that tracking tip's first-parent history.
   Git must report exactly one merge base between HEAD and the target tip, and it must be on both
   first-parent histories. The lifecycle core comes from the target line at that fork.
 
+For a direct feature-target merge or a deliberate feature-target source checkout, Takt finds the closest
+commit on the proven target path shared with the first-parent path of a primary or maintenance line.
+The search starts at the tested target parent for a merge and at the source/target fork for a source checkout.
+The configured primary ref is required. Direct local and tracking lifecycle refs with the same branch name
+must agree. Missing or equally close lifecycle forks fail configuration. The core comes from that lifecycle
+commit, so newer tags on the line and tags on the source do not set the PR core.
+
 The root and subprojects use `<core>-dev.pr.<id>+<full HEAD SHA>`, including on a named checkout or at
 a valid release tag. A dirty checkout adds `.uncommitted` before `+`. Tag validation is the same on named
 and detached checkouts. A maintenance target applies its release-line rules to tags on the checkout. A
 primary target validates tag transitions without assuming those tags belong to a particular line.
 Both `canRelease` and `versionPolicy.buildFinal` reject pull request builds before selecting a
-release version. Feature-branch PR targets and other GitHub event types are unsupported.
+release version. The GitHub CI reader supports only push and pull request events.
 
 ### Dirty checkouts
 
