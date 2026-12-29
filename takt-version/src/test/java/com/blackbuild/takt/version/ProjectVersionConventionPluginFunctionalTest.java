@@ -564,7 +564,7 @@ class ProjectVersionConventionPluginFunctionalTest {
         assertCacheRejected(runner, "base.sha must be a full Git commit SHA");
         // The same checkout could be a direct event against this predecessor before the raw target was reset.
         Files.writeString(payload, event.replace(target, lowerMerge));
-        assertCacheRejected(runner, "base.sha must be on both the target tracking and upper source first-parent histories");
+        assertCacheRejected(runner, "base.sha must be on the target tracking first-parent history");
         Files.writeString(payload, event.replace("\"number\": 47", "\"number\": 48, \"number\": 47"));
         assertCacheRejected(runner, "must contain one valid JSON pull_request event object");
         Files.writeString(payload, event.replace("\"number\": 47", "\"n\\" + "u0075mber\": 48, \"number\": 47"));
@@ -593,7 +593,7 @@ class ProjectVersionConventionPluginFunctionalTest {
         assertCacheRejected(runner, "conflicting ref tips for branch 'feature/base'");
         git("update-ref", "-d", "refs/remotes/mirror/feature/base");
         git("update-ref", "refs/remotes/origin/feature/base", lowerMerge);
-        assertCacheRejected(runner, "base.sha must be on both the target tracking and upper source first-parent histories");
+        assertCacheRejected(runner, "base.sha must be on the target tracking first-parent history");
         git("update-ref", "refs/remotes/origin/feature/base", target);
         git("update-ref", "refs/remotes/origin/main", testedPrimary + "^");
         assertCacheRejected(runner, "cumulative stack's first-parent path must extend the tracked trunk");
@@ -660,6 +660,13 @@ class ProjectVersionConventionPluginFunctionalTest {
             git("switch", "--detach", invalidMerge);
             ciEnvironment.put("GITHUB_SHA", invalidMerge);
             assertVersionFailure("GitHub build context", "two-parent merges of successively earlier target first-parent commits");
+
+            String noUpperSource = git("commit-tree", "HEAD^{tree}", "-p", firstParent, "-p", target,
+                "-m", "Repeat the raw target as the checkout's source").trim();
+            git("switch", "--detach", noUpperSource);
+            ciEnvironment.put("GITHUB_SHA", noUpperSource);
+            Files.writeString(payload, Files.readString(payload).replace(source, target));
+            assertVersionFailure("GitHub build context", "must be a strict first-parent ancestor of the upper source");
         } else {
             String unrelatedTrunk = git("commit-tree", "HEAD^{tree}", "-m", "Unrelated trunk").trim();
             git("branch", "-f", "main", unrelatedTrunk);

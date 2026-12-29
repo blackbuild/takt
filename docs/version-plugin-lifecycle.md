@@ -239,9 +239,10 @@ For feature targets, use tracking refs outside the `refs/remotes/pull/<id>/head`
 - In a native stack, GitHub can set `GITHUB_BASE_REF` to the stack trunk and record the
   immediate PR target separately in `pull_request.base`. If the checkout's first parent
   is outside the trunk tracking history, Takt reads `GITHUB_EVENT_PATH` to verify the PR
-  number, trunk, raw target and upper source. The raw target SHA must be on both its
-  branch's direct tracking first-parent history and the upper source's first-parent
-  history. The checkout's second parent and `GITHUB_HEAD_REF` must match the event's head.
+  number, trunk, raw target and upper source. The raw target SHA must be on its
+  branch's direct tracking first-parent history and must precede the upper source
+  on its first-parent history. The checkout's second parent and `GITHUB_HEAD_REF`
+  must match the event's head.
   - When the checkout's first parent is the raw target, the tested revision is the
     raw target's closest shared first-parent commit with the tracked trunk.
   - When the checkout's first parent is an earlier synthetic merge, its second parent

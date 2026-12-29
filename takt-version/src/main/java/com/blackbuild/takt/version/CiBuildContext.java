@@ -279,10 +279,12 @@ final class CiBuildContext {
         var targetRefs = selectRefs(candidates, target.branch(), null, true);
         var immediateTargetHistory = trackingHistory(project, target.branch(), targetRefs, null);
         int targetIndex = immediateTargetHistory.indexOf(testedTargetSha);
-        if (targetIndex < 0
+        if (targetIndex < 0) {
+            throw invalid("native stack pull_request base.sha must be on the target tracking first-parent history.");
+        }
+        if (testedTargetSha.equals(testedSourceSha)
             || !gitLines(project, "rev-list", "--first-parent", testedSourceSha).contains(testedTargetSha)) {
-            throw invalid("native stack pull_request base.sha must be on both the target tracking "
-                + "and upper source first-parent histories.");
+            throw invalid("native stack pull_request base.sha must be a strict first-parent ancestor of the upper source.");
         }
         Set<String> trunkCommits = new HashSet<>(trackingHistory);
         String testedTrunk;
@@ -308,12 +310,13 @@ final class CiBuildContext {
                                                List<String> targetHistory, int targetIndex) {
         while (!trunkCommits.contains(predecessorBase)) {
             String[] parents = commitAndParents(project, predecessorBase);
-            int earlierTarget = parents.length == 3 ? targetHistory.indexOf(parents[2]) : -1;
-            if (earlierTarget <= targetIndex) {
+            // First-parent histories list newer commits first.
+            int earlierTargetIndex = parents.length == 3 ? targetHistory.indexOf(parents[2]) : -1;
+            if (earlierTargetIndex <= targetIndex) {
                 throw invalid("the cumulative stack's first-parent path must extend the tracked trunk "
                     + "through two-parent merges of successively earlier target first-parent commits.");
             }
-            targetIndex = earlierTarget;
+            targetIndex = earlierTargetIndex;
             predecessorBase = parents[1];
         }
         return predecessorBase;
