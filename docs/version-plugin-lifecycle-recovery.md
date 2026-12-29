@@ -53,6 +53,25 @@ tag SHA after confirming both are on the path and the anchor is at or before the
 `2.3.0` followed by `v1.9.0` violates the forward-core rule. A later `stage/2.4.0/bump` still fails when Takt
 reaches `v1.9.0` during replay.
 
+For a [maintenance patch on shared history](version-plugin-lifecycle.md#a-maintenance-patch-on-shared-first-parent-history),
+check that the tagged commit is on the first-parent path of every direct ref for its maintenance line. A retired line
+uses the same-named annotated archive tag, for example `refs/tags/release/0.2.x`. Inspect ref names explicitly while
+the branch and archive coexist.
+
+```sh
+git for-each-ref --format='%(refname) %(objecttype) %(objectname) %(symref)' \
+  refs/heads/release/0.2.x 'refs/remotes/*/release/0.2.x' refs/tags/release/0.2.x
+git rev-list --first-parent 'refs/tags/release/0.2.x^{commit}'
+```
+
+If the ref listing omits an archive named in a diagnostic, check the exact name with
+`git symbolic-ref --quiet --no-recurse refs/tags/release/0.2.x`. A symbolic archive can be listed this way even when
+its target is missing. A valid archive is a direct annotated tag.
+
+For missing or conflicting evidence, have the repository owner verify the authoritative branch or archive tip, then
+restore or fetch the verified ref and its full history. Before deleting a finished maintenance branch, create and
+verify the protected archive at its final tip. Keep the published release tags and their identities intact.
+
 ## Choose a recovery with the repository maintainer
 
 To compare the local tag with the authoritative remote, inspect the direct object ID and any peeled target.

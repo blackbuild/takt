@@ -165,7 +165,7 @@ creating and protecting the tags and rolling out the change under Engineering Ba
   for `1.4.0` to `release/1.4.x`. That line inherits any existing candidate anchor for the core, or starts
   candidate at distance zero at the cut. At the cut commit, the branch-derived version on the primary line starts at
   `1.5.0-dev.0+SHA` and the primary line can no longer release the transferred core. Its first descendant starts at
-  `dev.1`. The maintenance ref itself has no effect on the primary version calculation.
+  `dev.1`. The cut determines that transition even when the maintenance ref is absent.
   Adapters enforce release authority, including for historical checkouts that cannot
   observe the cut on their first-parent history.
 - A maintenance branch needs a matching pre-final cut or final tag on its first-parent history before it can
@@ -177,6 +177,31 @@ creating and protecting the tags and rolling out the change under Engineering Ba
   fork and the cutover policy visible there. A marker after the fork starts the lifecycle for later tag
   validation. The inherited core still comes from the named line at the fork.
   Quality requests require a primary or compatible maintenance branch context.
+
+### A maintenance patch on shared first-parent history
+
+The primary lifecycle can continue through a maintenance final that would otherwise move its active core backward.
+The previous first-parent version event must include the final for the immediately preceding patch, and the shared
+commit must carry the annotated patch RC and final without a stage anchor. The RC must satisfy the usual distance
+check from the preceding final. At least one direct ref for the matching `release/<major>.<minor>.x` must contain
+the shared commit on its first-parent history. An active maintenance line supplies a local branch or remote-tracking
+ref. A retired line supplies an archive tag. When these refs coexist or have advanced at different rates, every
+direct ref must still contain the shared commit on its first-parent history. Missing, invalid, or contradictory
+ownership evidence leaves the backward-final validation in force.
+
+Before retiring a maintenance branch such as `refs/heads/release/0.2.x`, its owner creates and verifies a direct,
+annotated `refs/tags/release/0.2.x` at the final branch tip. The archive must peel to a commit and remain available
+as protected, immutable evidence in checkouts that evaluate the shared history. Use fully qualified ref names while
+the branch and tag coexist. The archive supplies historical ownership only. Release tags and stage anchors supply
+version events. Exact release identities come from eligible annotated release tags. Checkout context, feature
+inheritance, PR target selection, and release preflight use their existing branch and event evidence. Takt reads the
+local refs. The repository owner creates and protects the archive, verifies its target, and retires the branch.
+
+For example, `v0.2.0` starts the `0.3.0` development cycle on `main`. If the next first-parent commit is on both
+`main` and `release/0.2.x` and carries `v0.2.1-rc.1` and `v0.2.1`, that patch leaves the primary development
+core and distance anchor intact. The clean tagged commit reports `0.2.1` on either named line and when detached.
+The first untagged primary descendant reports `0.3.0-dev.2+SHA`. GitHub PRs tested against the shared commit use
+`0.3.0` when the verified line is primary and `0.2.2` when it is `release/0.2.x`.
 
 ## Checkout context and Gradle surface
 
@@ -265,6 +290,11 @@ The search starts at the tested target parent for a merge and at the source/targ
 The configured primary ref is required. Direct local and tracking lifecycle refs with the same branch name
 must agree. Missing or equally close lifecycle forks fail configuration. The core comes from that lifecycle
 commit, so newer tags on the line and tags on the source do not set the PR core.
+
+A plain feature-target PR also fails when the closest primary and maintenance forks are the same commit.
+Both lines can legitimately supply different cores at that commit. In the shared patch example, a plain PR
+supplies no evidence to choose between `0.3.0` and `0.2.2`. A verified native stack supplies its named trunk
+and uses that line's core for both the raw-target and cumulative merge forms described above.
 
 The root and subprojects use `<core>-dev.pr.<id>+<full HEAD SHA>`, including on a named checkout or at
 a valid release tag. A dirty checkout adds `.uncommitted` before `+`. Tag validation is the same on named

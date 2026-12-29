@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 import static com.blackbuild.takt.version.Git.HEADS;
+import static com.blackbuild.takt.version.Git.REMOTES;
 import static com.blackbuild.takt.version.Git.TAGS;
 import static com.blackbuild.takt.version.Git.git;
 import static com.blackbuild.takt.version.Git.gitLines;
@@ -23,7 +24,6 @@ final class CiBuildContext {
 
     private static final String MODE_PROPERTY = "takt.version.ci";
     private static final String PR_HEAD_ENV = "TAKT_GITHUB_PR_HEAD_SHA";
-    private static final String REMOTES = "refs/remotes/";
     private static final Pattern OBJECT_ID = Pattern.compile("[0-9a-f]*[1-9a-f][0-9a-f]*");
     private static final Pattern PULL_REQUEST_MERGE_REF = Pattern.compile("refs/pull/([1-9][0-9]*)/merge");
     private static final Pattern CHECKOUT_PR_REF = Pattern.compile("refs/remotes/pull/[1-9][0-9]*/(head|merge)");
@@ -131,11 +131,10 @@ final class CiBuildContext {
         for (Git.Ref candidate : candidates) {
             String name = candidate.name();
             boolean local = name.startsWith(HEADS);
-            int branchStart = local ? HEADS.length() : name.indexOf('/', REMOTES.length()) + 1;
-            if (branchStart == 0 || candidate.symbolic()) {
+            String line = candidate.branchName();
+            if (line == null || candidate.symbolic()) {
                 continue;
             }
-            String line = name.substring(branchStart);
             if (!line.equals(branch) && !(primary != null && isLine(line, primary))) {
                 continue;
             }
