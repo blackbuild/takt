@@ -488,6 +488,285 @@ class ProjectVersionConventionPluginFunctionalTest {
     }
 
     @Test
+    void preservesExactIdentityOnBothNamedLinesAndDetachedAtTheSharedMaintenanceFinal() throws Exception {
+        String shared = sharedMaintenanceFinal();
+        git("switch", "release/0.2.x");
+        assertVersion("0.2.1");
+        git("switch", "--detach", shared);
+        assertVersion("0.2.1");
+        ciEnvironment = githubTagPush("v0.2.1-rc.1", shared);
+        assertVersion("0.2.1");
+        ciEnvironment = githubPush("main", shared);
+        assertVersion("0.2.1");
+        ciEnvironment = Map.of();
+        git("switch", "main");
+        assertVersion("0.2.1");
+        assertPreflightFailure("conflicts with tag");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void keepsTheFirstPrimaryDescendantOnTheOriginalDevelopmentCycle(boolean delayedPush) throws Exception {
+        sharedMaintenanceFinal();
+        // A detached Actions checkout can have only the tracking ref for maintenance.
+        git("branch", "-D", "release/0.2.x");
+        git("commit", "--allow-empty", "-m", "First primary descendant");
+        String first = head();
+        if (delayedPush) {
+            git("commit", "--allow-empty", "-m", "Advance tracking beyond the tested push");
+            annotate("stage/0.4.0/bump");
+            git("update-ref", "refs/remotes/origin/main", head());
+            git("switch", "--detach", first);
+            ciEnvironment = githubPush("main", first);
+        }
+        assertVersion("0.3.0-dev.2+" + first);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"main, 0.3.0", "release/0.2.x, 0.2.2"})
+    void usesTheExplicitPullRequestLineAtTheSharedMaintenanceFinal(String line, String core) throws Exception {
+        String shared = sharedMaintenanceFinal();
+        git("switch", "-c", "feature/fix");
+        git("commit", "--allow-empty", "-m", "Build the contribution");
+        mergeIntoDetachedTarget(shared, "feature/fix");
+        String built = head();
+        ciEnvironment = githubPullRequest("42", line, "feature/fix", built);
+
+        assertVersion(core + "-dev.pr.42+" + built);
+        assertPreflightFailure("Pull request builds are development-only");
+        assertFinalBuildFailure("Pull request builds are development-only", finalInputs(built, line, core));
+    }
+
+    @Test
+    void inheritsPrimaryForAFeatureTargetAfterTheLinesSeparate() throws Exception {
+        sharedMaintenanceFinal();
+        git("commit", "--allow-empty", "-m", "First primary descendant");
+        git("update-ref", "refs/remotes/origin/main", head());
+        git("switch", "-c", "feature/base");
+        git("commit", "--allow-empty", "-m", "Build the feature target");
+        String target = head();
+        git("update-ref", "refs/remotes/origin/feature/base", target);
+        git("switch", "-c", "feature/top");
+        git("commit", "--allow-empty", "-m", "Build the contribution");
+        mergeIntoDetachedTarget(target, "feature/top");
+        String built = head();
+        ciEnvironment = githubPullRequest("42", "feature/base", "feature/top", built);
+
+        assertVersion("0.3.0-dev.pr.42+" + built);
+        git("update-ref", "refs/remotes/mirror/main", target);
+        assertVersionFailure("GitHub build context", "conflicting ref tips for branch 'main'");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void usesTheVerifiedNativeStackTrunkAtTheSharedMaintenanceFork(boolean cumulative) throws Exception {
+        String shared = sharedMaintenanceFinal();
+        git("switch", "-c", "feature/base");
+        git("commit", "--allow-empty", "-m", "Build the lower stack layer");
+        String target = head();
+        git("update-ref", "refs/remotes/origin/feature/base", target);
+        git("switch", "-c", "feature/top");
+        git("commit", "--allow-empty", "-m", "Build the upper stack layer");
+        String source = head();
+        if (cumulative) {
+            mergeIntoDetachedTarget(shared, "feature/base");
+        }
+        mergeIntoDetachedTarget(cumulative ? head() : target, "feature/top");
+        String built = head();
+        ciEnvironment = new HashMap<>(githubPullRequest("42", "main", "feature/top", built));
+        Path payload = toolsDirectory.resolve("github-event.json");
+        String event = """
+            {
+                "number": 42,
+                "pull_request": {
+                    "base": {"ref": "feature/base", "sha": "%s"},
+                    "head": {"ref": "feature/top", "sha": "%s"},
+                    "stack": {"base": {"ref": "main"}}
+                }
+            }
+            """.formatted(target, source);
+        Files.writeString(payload, event);
+        ciEnvironment.put(EVENT_PATH_ENV, payload.toString());
+        assertVersion("0.3.0-dev.pr.42+" + built);
+
+        Files.writeString(payload, event.replace("\"ref\": \"main\"", "\"ref\": \"release/0.2.x\""));
+        assertVersionFailure("GitHub build context", "stack.base.ref must match GITHUB_BASE_REF");
+
+        if (!cumulative) {
+            ciEnvironment = githubPullRequest("42", "feature/base", "feature/top", built);
+            assertVersionFailure("GitHub build context", "must have a unique nearest first-parent lifecycle fork");
+
+            for (String line : List.of("main", "release/0.2.x")) {
+                String tip = git("commit-tree", "HEAD^{tree}", "-p", shared, "-m", "Advance " + line).trim();
+                git("branch", "-f", line, tip);
+                git("update-ref", "refs/remotes/origin/" + line, tip);
+            }
+            assertVersionFailure("GitHub build context", "must have a unique nearest first-parent lifecycle fork");
+        }
+    }
+
+    @Test
+    void rejectsABackwardFinalWithoutAValidSharedMaintenanceCycle() throws Exception {
+        sharedMaintenanceFinal();
+        git("commit", "--allow-empty", "-m", "Add an invalid backward final");
+        annotate("v0.2.3");
+        git("branch", "-f", "release/0.2.x", head());
+        git("update-ref", "refs/remotes/origin/release/0.2.x", head());
+        archiveMaintenance(head());
+        assertVersionFailure("Tag 'v0.2.3'", "moves the active core backward from 0.3.0");
+    }
+
+    @Test
+    void requiresConsistentFirstParentRefEvidenceForTheSharedMaintenanceFinal() throws Exception {
+        String shared = sharedMaintenanceFinal();
+        String advanced = git("commit-tree", "HEAD^{tree}", "-p", shared, "-m", "Advance maintenance tracking").trim();
+        git("update-ref", "refs/remotes/origin/release/0.2.x", advanced);
+        assertVersion("0.2.1");
+
+        String previous = git("rev-parse", "HEAD^").trim();
+        git("update-ref", "refs/remotes/mirror/release/0.2.x", previous);
+        assertVersionFailure("Tag 'v0.2.1'", "Maintenance ref 'refs/remotes/mirror/release/0.2.x' does not contain");
+
+        git("update-ref", "-d", "refs/remotes/mirror/release/0.2.x");
+        retireMaintenanceBranch();
+        annotate("release/0.02.x");
+        assertVersionFailure("moves the active core backward from 0.3.0",
+            "No maintenance ownership evidence for 'release/0.2.x'");
+
+        String otherLine = git("commit-tree", "HEAD^{tree}", "-p", previous, "-p", shared,
+            "-m", "Reach the final only through a side parent").trim();
+        git("update-ref", "refs/remotes/origin/release/0.2.x", otherLine);
+        assertVersionFailure("Tag 'v0.2.1'", "Maintenance ref 'refs/remotes/origin/release/0.2.x' does not contain");
+    }
+
+    @Test
+    void preservesPrimaryVersionWhenAMaintenanceArchiveReplacesBranchRefs() throws Exception {
+        sharedMaintenanceFinal();
+        git("commit", "--allow-empty", "-m", "Advance primary past the shared final");
+        String version = "0.3.0-dev.2+" + head();
+        assertVersion(version);
+        git("switch", "release/0.2.x");
+        git("commit", "--allow-empty", "-m", "Advance maintenance before retiring it");
+
+        archiveMaintenance("refs/heads/release/0.2.x");
+        assertVersion("0.2.2-rc.1");
+        git("switch", "main");
+        assertVersion(version);
+        retireMaintenanceBranch();
+        assertVersion(version);
+
+        var freshCheckout = toolsDirectory.resolve("archived-checkout");
+        git("clone", "--no-local", projectDirectory.toUri().toString(), freshCheckout.toString());
+        String actual = versionRunner("printVersion").withProjectDir(freshCheckout.toFile()).build().getOutput();
+        assertEquals(version, actual.trim());
+    }
+
+    @Test
+    void rejectsConflictingMaintenanceArchiveAndBranchEvidence() throws Exception {
+        String shared = sharedMaintenanceFinal();
+        String previous = git("rev-parse", "HEAD^").trim();
+        String sideParentOnly = git("commit-tree", "HEAD^{tree}", "-p", previous, "-p", shared,
+            "-m", "Reach the final only through a side parent").trim();
+        archiveMaintenance(sideParentOnly);
+        assertVersionFailure("Tag 'v0.2.1'", "Maintenance ref 'refs/tags/release/0.2.x' does not contain");
+        git("tag", "-d", "release/0.2.x");
+
+        archiveMaintenance(shared);
+        git("update-ref", "refs/remotes/origin/release/0.2.x", previous);
+        assertVersionFailure("Tag 'v0.2.1'", "Maintenance ref 'refs/remotes/origin/release/0.2.x' does not contain");
+    }
+
+    @Test
+    void rejectsInvalidMaintenanceArchiveObjectsEvenWithAValidBranch() throws Exception {
+        String shared = sharedMaintenanceFinal();
+        String archive = "Maintenance archive 'refs/tags/release/0.2.x'";
+        git("tag", "release/0.2.x", shared);
+        assertVersionFailure(archive, "must be a direct annotated tag");
+        git("tag", "-d", "release/0.2.x");
+
+        git("symbolic-ref", "refs/tags/release/0.2.x", "refs/tags/v0.2.1");
+        assertVersionFailure(archive, "must be a direct annotated tag");
+        git("symbolic-ref", "--delete", "refs/tags/release/0.2.x");
+
+        git("symbolic-ref", "refs/tags/release/0.2.x", "refs/tags/missing-archive-target");
+        assertVersionFailure(archive, "must be a direct annotated tag");
+        git("symbolic-ref", "--delete", "refs/tags/release/0.2.x");
+
+        String blob = git("rev-parse", "HEAD:settings.gradle").trim();
+        archiveMaintenance(blob);
+        assertVersionFailure(archive, "must peel to a commit");
+    }
+
+    @Test
+    void maintenanceArchiveDoesNotBecomeAReleaseIdentityOrLifecycleRef() throws Exception {
+        String shared = sharedMaintenanceFinal();
+        git("switch", "release/0.2.x");
+        git("commit", "--allow-empty", "-m", "Advance maintenance before retiring it");
+        String archivedTip = head();
+        archiveMaintenance(archivedTip);
+        git("switch", "main");
+        retireMaintenanceBranch();
+
+        git("switch", "--detach", shared);
+        assertVersion("0.2.1");
+        git("switch", "--detach", archivedTip);
+        assertVersionFailure("detached HEAD", "referenceBranch");
+        assertVersionFailure("referenceBranch", "must name an existing local branch", "-PreferenceBranch=release/0.2.x");
+        ciEnvironment = githubTagPush("release/0.2.x", archivedTip);
+        assertVersionFailure("GitHub build context", "must name a direct annotated release tag");
+
+        ciEnvironment = Map.of();
+        git("switch", "-c", "feature/from-archive");
+        git("commit", "--allow-empty", "-m", "Work from the archived tip");
+        String feature = head();
+        assertVersion("0.3.0-dev.feature-from-archive.2+" + feature);
+        assertPreflightFailure("development-only");
+        assertFinalBuildFailure("does not match checked-out branch", finalInputs(feature, "release/0.2.x", "0.2.2"));
+
+        mergeIntoDetachedTarget(archivedTip, "feature/from-archive");
+        ciEnvironment = githubPullRequest("42", "release/0.2.x", "feature/from-archive", head());
+        assertVersionFailure("GitHub build context", "no direct remote-tracking ref for branch 'release/0.2.x'");
+    }
+
+    private void archiveMaintenance(String tip) throws IOException, InterruptedException {
+        git("tag", "-a", "release/0.2.x", "-m", "Archive maintenance", tip);
+    }
+
+    private void retireMaintenanceBranch() throws IOException, InterruptedException {
+        git("branch", "-D", "release/0.2.x");
+        git("update-ref", "-d", "refs/remotes/origin/release/0.2.x");
+    }
+
+    @Test
+    void allowsALaterMaintenanceLineToInheritTheSharedFinalInItsPrimaryHistory() throws Exception {
+        sharedMaintenanceFinal();
+        git("commit", "--allow-empty", "-m", "Release the next primary minor");
+        annotate("v0.3.0");
+        git("switch", "-c", "release/0.3.x");
+        git("commit", "--allow-empty", "-m", "Advance the new maintenance line");
+
+        assertVersion("0.3.1-rc.1");
+    }
+
+    private String sharedMaintenanceFinal() throws Exception {
+        initialize("main", FINAL_BUILD_ADAPTER);
+        annotate("stage/0.2.0/candidate");
+        annotate("v0.2.0-rc.0");
+        annotate("v0.2.0");
+        git("switch", "-c", "feature/ci");
+        git("commit", "--allow-empty", "-m", "Add feature-target CI support");
+        git("switch", "main");
+        git("merge", "--no-ff", "feature/ci", "-m", "Merge feature-target CI support");
+        annotate("v0.2.1-rc.1");
+        annotate("v0.2.1");
+        String shared = head();
+        git("branch", "release/0.2.x");
+        git("update-ref", "refs/remotes/origin/release/0.2.x", shared);
+        git("update-ref", "refs/remotes/origin/main", shared);
+        return shared;
+    }
+
+    @Test
     void acceptsADirectTrackingRefOnARemoteNamedPullForAnEstablishedPrimaryLine() throws Exception {
         initialize("47/merge");
         String target = head();

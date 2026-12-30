@@ -13,9 +13,16 @@ branch_ref() {
   esac
 }
 
-tag_commit() {
+tag_ref() {
   case "$1" in
-    refs/tags/*'^{commit}') git check-ref-format "${1%"^{commit}"}" ;;
+    refs/tags/*) git check-ref-format "$1" ;;
+    *) return 1 ;;
+  esac
+}
+
+peeled_commit() {
+  case "$1" in
+    *'^{commit}') full_object_id "${1%"^{commit}"}" ;;
     *) return 1 ;;
   esac
 }
@@ -36,7 +43,7 @@ allow_git() {
     rev-parse)
       case "$#:$2" in
         2:--is-inside-work-tree | 2:--is-shallow-repository) return 0 ;;
-        3:--verify) [ "$3" = HEAD ] || tag_commit "$3" ;;
+        3:--verify) [ "$3" = HEAD ] || peeled_commit "$3" ;;
         *) return 1 ;;
       esac ;;
     rev-list)
@@ -47,7 +54,7 @@ allow_git() {
     symbolic-ref)
       [ "$2" = --quiet ] &&
         { { [ "$#" -eq 3 ] && [ "$3" = HEAD ]; } ||
-          { [ "$#" -eq 4 ] && [ "$3" = --no-recurse ] && [ "$4" = HEAD ]; }; } ;;
+          { [ "$#" -eq 4 ] && [ "$3" = --no-recurse ] && { [ "$4" = HEAD ] || tag_ref "$4"; }; }; } ;;
     show-ref)
       [ "$#" -eq 5 ] && [ "$2" = --verify ] && [ "$3" = --quiet ] && [ "$4" = -- ] && branch_ref "$5" ;;
     show)
@@ -63,8 +70,9 @@ allow_git() {
         [ "$2" = '--format=%(refname)%09%(symref)%09%(objecttype)%09%(objectname)%09%(*objecttype)%09%(*objectname)' ]; } ||
       { [ "$#" -eq 3 ] && [ "$2" = '--format=%(refname)%09%(symref)%09%(objecttype)%09%(objectname)' ] &&
         branch_ref "$3"; } ||
-      { [ "$#" -eq 4 ] && [ "$2" = '--format=%(refname)%09%(symref)%09%(objecttype)%09%(objectname)' ] &&
-        [ "$3" = refs/heads/ ] && [ "$4" = refs/remotes/ ]; } ||
+      { [ "$2" = '--format=%(refname)%09%(symref)%09%(objecttype)%09%(objectname)' ] &&
+        [ "$3" = refs/heads/ ] && [ "$4" = refs/remotes/ ] &&
+        { [ "$#" -eq 4 ] || { [ "$#" -eq 5 ] && tag_ref "$5"; }; }; } ||
       { [ "$#" -eq 4 ] && [ "$2" = '--format=%(refname)' ] &&
         branch_ref "$3" && [ "$4" = refs/heads/release/ ]; } ;;
     *) return 1 ;;

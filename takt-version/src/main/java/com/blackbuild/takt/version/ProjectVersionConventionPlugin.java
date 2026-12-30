@@ -69,15 +69,14 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
 
         String primaryBranch = primaryBranch(project);
         List<String> path = gitLines(project, "rev-list", "--first-parent", head);
-        List<VersionHistory.GitTag> tags = observeTags(project);
-        VersionHistory history = new VersionHistory(path, tags, primaryBranch);
+        VersionHistory history = versionHistory(project, path, primaryBranch);
         boolean tagged = history.hasExactRelease();
         BuildContext ciContext = CiBuildContext.resolve(project, head, path, primaryBranch, history);
         var pullRequest = ciContext == null ? null : ciContext.pullRequest();
         String branch = ciContext == null ? checkoutBranch(project, head, tagged) : ciContext.versionBranch();
         String cleanVersion;
         if (pullRequest != null) {
-            var lifecycleHistory = new VersionHistory(pullRequest.lifecycleHistory(), tags, primaryBranch);
+            var lifecycleHistory = history.onPath(pullRequest.lifecycleHistory());
             String core = history.pullRequestCore(lifecycleHistory, pullRequest.lifecycleBranch());
             cleanVersion = core + "-dev.pr." + pullRequest.id() + "+" + head;
         } else if (branch == null || isLine(branch, primaryBranch)) {
@@ -88,7 +87,7 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
         } else if (tagged) {
             cleanVersion = history.buildVersion(null, head);
         } else {
-            cleanVersion = featureVersion(project, branch, head, path, tags, history, primaryBranch, ciContext);
+            cleanVersion = featureVersion(project, branch, head, path, history, primaryBranch, ciContext);
         }
 
         boolean dirty = worktreeDirty(project).get();
@@ -245,7 +244,7 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
             if (ciContext != null && (!head.equals(ciContext.head()) || !checkedOutLine.equals(ciContext.physicalBranch()))) {
                 throw checkoutChanged();
             }
-            var history = new VersionHistory(path, observeTags(project), primaryBranch);
+            var history = versionHistory(project, path, primaryBranch);
             if (ciContext != null) {
                 CiBuildContext.resolve(project, head, path, primaryBranch, history);
             }
@@ -291,6 +290,11 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
         return line.equals(primaryBranch) ? policy.getRequireMainRc() : policy.getRequireMaintenanceRc();
     }
 
+    private VersionHistory versionHistory(Project project, List<String> path, String primaryBranch) {
+        return new VersionHistory(path, observeTags(project), primaryBranch,
+            (line, commit) -> Git.requireMaintenanceOwnership(project, line, commit));
+    }
+
     private List<VersionHistory.GitTag> observeTags(Project project) {
         List<VersionHistory.GitTag> tags = new ArrayList<>();
         for (String ref : gitLines(project, "for-each-ref",
@@ -307,10 +311,7 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
             if (annotated && fields[4].equals("commit")) {
                 commit = fields[5];
             } else if (annotated && fields[4].equals("tag")) {
-                ExecOutput peeled = tryGit(project, "rev-parse", "--verify", fields[0] + "^{commit}");
-                if (peeled.getResult().get().getExitValue() == 0) {
-                    commit = peeled.getStandardOutput().getAsText().get().trim();
-                }
+                commit = Git.peelToCommit(project, fields[3]);
             }
             if (commit == null && name.equals(VersionHistory.POLICY_TAG)) {
                 throw new GradleException("Tag '" + name + "' must peel to a commit.");
@@ -321,8 +322,7 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
     }
 
     private String featureVersion(Project project, String branch, String head, List<String> firstParentPath,
-                                  List<VersionHistory.GitTag> tags, VersionHistory checkoutHistory, String primaryBranch,
-                                  BuildContext ciContext) {
+                                  VersionHistory checkoutHistory, String primaryBranch, BuildContext ciContext) {
         Collection<String> branches = ciContext == null
             ? localLineBranches(project, primaryBranch) : ciContext.refs().keySet();
         String normalizedBranch = normalizeBranch(branch);
@@ -356,7 +356,7 @@ public final class ProjectVersionConventionPlugin implements Plugin<Project> {
             );
         }
         List<String> forkHistory = firstParentPath.subList(forkPoint.distance(), firstParentPath.size());
-        return checkoutHistory.inheritedCore(new VersionHistory(forkHistory, tags, primaryBranch), forkPoint.line())
+        return checkoutHistory.inheritedCore(checkoutHistory.onPath(forkHistory), forkPoint.line())
             + "-dev." + normalizedBranch + "." + forkPoint.distance() + "+" + head;
     }
 
