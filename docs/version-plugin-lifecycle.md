@@ -57,6 +57,27 @@ rebuild independently of branch context. See [checkout context](#checkout-contex
   can affect the result. Reckon also accepts lightweight version tags. Takt requires annotations for its lifecycle tags.
   [Reckon 2.0.0 source archive (`GitInventorySupplier.java`)](https://git.sr.ht/~ajoberstar/reckon/archive/dda750e0952169e3337d9bd43ed5dd130d30fb83.tar.gz).
 
+## Upmerge maintenance changes to the primary branch
+
+To bring fixes from `release/1.2.x` into `main`, start a dedicated upmerge branch at the exact
+maintenance tip. Use your configured primary branch as the PR target.
+
+```sh
+git fetch origin
+git switch --create upmerge/1.2.x-to-main origin/release/1.2.x
+git push --set-upstream origin HEAD
+```
+
+Open the PR from `upmerge/1.2.x-to-main` into `main`. If it needs conflict resolution, fetch the
+current primary tip and merge `origin/main` while checked out on the upmerge branch. Resolve
+the conflicts there, verify the result, and push only the upmerge branch. The maintenance
+branch and its release tags keep their original history.
+
+Complete the PR using a merge commit with the previous primary tip as its first parent and
+the reviewed upmerge tip as its second parent. Use that merge shape even when Git could
+fast-forward. It records both histories while keeping maintenance-only commits and tags off
+the primary first-parent path. Takt applies the primary lifecycle rules along that preserved path.
+
 ## Selecting the primary branch
 
 The primary branch defaults to `main`. This setting selects `master` when committed in the root
