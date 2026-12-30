@@ -2,7 +2,7 @@
 
 plugins {
     id "takt.build-conventions"
-    id "com.blackbuild.takt.version" version "0.1.1"
+    id "com.blackbuild.takt.version" version "0.2.2"
 }
 
 def releaseVersion = providers.gradleProperty("takt.releaseVersion").orNull
