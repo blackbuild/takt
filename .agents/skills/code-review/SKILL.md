@@ -64,8 +64,9 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Spawn both sub-agents in parallel
 
-Before spawning reviewers, confirm the Hive has recorded the [required declaration](../work-orchestrator/SKILL.md#internal-subagent-declarations)
-for the exact head and resolved comparison base. Include the declaration in each read-only review prompt.
+Before spawning reviewers, record the [required declaration](../work-orchestrator/SKILL.md#internal-subagent-declarations)
+for the exact head and resolved comparison base. Include it in each read-only review prompt. The assigned worker
+starts the slots directly and reports their receipts in the Hive handoff.
 
 Send a single message with two `Agent` tool calls. Use the `general-purpose` subagent for both.
 

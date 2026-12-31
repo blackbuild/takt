@@ -3,7 +3,9 @@
 ## Review order
 
 The usual order is to implement and validate the change, complete independent multi-axis review, then open the PR.
-The review covers Standards and Spec. Include Simplicity under the [local review policy](simplicity-reviews.md#scope).
+The assigned worker records and starts independent Standards, Spec, and Simplicity reviews as soon as the comparison
+is ready. Follow the [declaration rules](../../.agents/skills/work-orchestrator/SKILL.md#internal-subagent-declarations)
+and the [Simplicity policy](simplicity-reviews.md#scope). Include the receipt and finding disposition in the Hive handoff.
 
 With explicit delivery authorization, an early draft PR may be opened before independent review is complete. Before
 opening a PR as ready or marking a draft ready, complete the required independent review of the proposed head against

@@ -18,6 +18,8 @@ Tasks distinguish execution completion from issue, PR, merge, release, or rollou
 
 Internal subagents are always read-only. All local skills are subject to the [declaration rules](.agents/skills/work-orchestrator/SKILL.md#internal-subagent-declarations) for bounded research and independent review. The Hive alone dispatches user-visible work. Internal research must never substitute for substantive repository work that needs its own user-visible assignment.
 
+The assigned worker records and starts its three independent review slots: Standards, Spec, and Simplicity. It starts them as part of its assignment, without waiting for a separate Hive confirmation, and reports the receipt and disposition to its Hive.
+
 The assigned user-visible worker alone owns implementation, file edits, commits, validation, delivery, remote mutation, and cross-repository changes within the authority of its original assignment.
 
 The assigned worker may always contact its Hive after completion to request reconciliation, or when blocked, at an authority boundary, or when a material decision or scope is unclear to request direction. A callback does not expand the worker's authority.
